@@ -384,7 +384,10 @@ def _render_rollout_payload(
         cmd = args.get("cmd") if isinstance(args, dict) else args
         name = payload.get("name") or "shell"
         _emit(lines, f"[ACTION] {name}: {_clip(cmd if cmd is not None else args, args_trunc)}")
-    elif ptype == "function_call_output":
+    elif ptype == "custom_tool_call":
+        name = payload.get("name") or "custom_tool"
+        _emit(lines, f"[ACTION] {name}: {_clip(payload.get('input'), args_trunc)}")
+    elif ptype in ("function_call_output", "custom_tool_call_output"):
         out = payload.get("output")
         _emit(lines, f"[OBSERVATION] {_clip(_text_of(out) or out, obs_trunc)}")
     elif ptype == "message":
