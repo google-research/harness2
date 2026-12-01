@@ -1,0 +1,6 @@
+{
+  "name": "harness-refine",
+  "version": "0.1.0",
+  "description": "Propose-Probe-Compose refinement of Claude Code harnesses (CLAUDE.md, skills, agents), after Harness²",
+  "license": "Apache-2.0"
+}

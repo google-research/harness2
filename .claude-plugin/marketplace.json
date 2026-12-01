@@ -1,0 +1,8 @@
+{
+  "name": "harness-refine",
+  "owner": { "name": "alexevan13" },
+  "description": "Claude Code harness refinement (Propose-Probe-Compose)",
+  "plugins": [
+    { "name": "harness-refine", "source": "./claude-plugin", "description": "Refine a Claude Code harness for a task via Propose-Probe-Compose" }
+  ]
+}
