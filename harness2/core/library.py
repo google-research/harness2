@@ -40,11 +40,25 @@ def slug(task_id: str) -> str:
     return task_id.replace("/", "__")
 
 
+TOMBSTONE_REASONS = ("declined", "malformed", "session_failed")
+
+
 def has_experience(experience: dict | None) -> bool:
     return isinstance(experience, dict) and all(
         isinstance(experience.get(key), str) and experience[key].strip()
         for key in ("cue", "lesson", "evidence")
     )
+
+
+def tombstone_reason(experience: dict | None) -> str:
+    if not isinstance(experience, dict):
+        return ""
+    status = experience.get("status")
+    return status if isinstance(status, str) and status in TOMBSTONE_REASONS else ""
+
+
+def has_tombstone(experience: dict | None) -> bool:
+    return bool(tombstone_reason(experience))
 
 
 def domain_dir(domain: str) -> str:
@@ -78,11 +92,31 @@ class Library:
 
     def context_dir(self) -> Path | None:
         """The directory handed to an improver session, or None when this domain is empty."""
-        return self.dir if self.exists() and any(self.dir.rglob("EXPERIENCE.md")) else None
+        return self.dir if self.exists() and (self.entries() or self.tombstones()) else None
 
     def entries(self) -> list[str]:
         d = self.dir / "harnesses"
-        return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
+        return (
+            sorted(
+                p.name for p in d.iterdir() if p.is_dir() and (p / "EXPERIENCE.md").is_file()
+            )
+            if d.is_dir()
+            else []
+        )
+
+    def tombstones(self) -> list[str]:
+        d = self.dir / "harnesses"
+        return (
+            sorted(
+                p.name
+                for p in d.iterdir()
+                if p.is_dir()
+                and not (p / "EXPERIENCE.md").is_file()
+                and (p / "NO_ENTRY.md").is_file()
+            )
+            if d.is_dir()
+            else []
+        )
 
     def tree_of(self, task_id: str) -> harness_tree.Tree:
         return harness_tree.read_tree(self.surface, self.entry_dir(task_id) / "harness")
@@ -101,7 +135,8 @@ class Library:
     def retain(self, task_ids: Sequence[str]) -> None:
         """Keep only the entries preceding the current task in this stream."""
         keep = {slug(task_id) for task_id in task_ids}
-        self.forget([entry for entry in self.entries() if entry not in keep])
+        present = self.entries() + self.tombstones()
+        self.forget([entry for entry in present if entry not in keep])
 
     def add(
         self,
@@ -113,16 +148,45 @@ class Library:
         run_id: str = "",
         experience: dict | None = None,
     ) -> Path | None:
-        """Store one adopted harness plus why it was adopted, and rebuild INDEX.md from disk.
+        """Store one adopted harness plus why it was adopted, or a NO_ENTRY tombstone,
+        and rebuild INDEX.md from disk.
 
         The tree is checked for grader verdicts before anything is written.
         """
         if not has_experience(experience):
-            return None
+            reason = tombstone_reason(experience)
+            if not reason:
+                return None
+            exp = experience or {}
+            context.assert_tree_has_no_grader_verdicts({"NO_ENTRY.md": str(exp) + why})
+            d = self.entry_dir(task_id)
+            shutil.rmtree(d / "harness", ignore_errors=True)
+            (d / "EXPERIENCE.md").unlink(missing_ok=True)
+            d.mkdir(parents=True, exist_ok=True)
+            lines = [
+                f"# {task_id}",
+                "",
+                f"- **reason**: {reason}",
+            ]
+            if label:
+                lines.append(
+                    f"- adopted: `{label}`" + (f"  (run `{run_id}`)" if run_id else "")
+                )
+            if exp.get("attempts"):
+                lines.append(f"- **attempts**: {exp['attempts']}")
+            if exp.get("error"):
+                lines.append(f"- **error**: {str(exp['error']).strip()}")
+            lines.append("")
+            if exp.get("edits"):
+                lines += ["## What each edit did", str(exp["edits"]).strip(), ""]
+            (d / "NO_ENTRY.md").write_text("\n".join(lines), encoding="utf-8")
+            self.rebuild_index()
+            return d
         context.assert_tree_has_no_grader_verdicts(harness)
         context.assert_tree_has_no_grader_verdicts({"EXPERIENCE.md": str(experience) + why})
         d = self.entry_dir(task_id)
 
+        (d / "NO_ENTRY.md").unlink(missing_ok=True)
         shutil.rmtree(d / "harness", ignore_errors=True)
         (d / "harness").mkdir(parents=True, exist_ok=True)
         harness_tree.write_tree(self.surface, harness, d / "harness", stubs=False)
@@ -162,7 +226,8 @@ class Library:
             "",
         ]
         names = self.entries()
-        if not names:
+        tombstones = self.tombstones()
+        if not names and not tombstones:
             rows.append("_(empty — this is the first task in this domain)_")
         for name in names:
             ed = self.dir / "harnesses" / name
@@ -175,6 +240,16 @@ class Library:
             ]
             if cue:
                 rows.append(f"- cue:     {cue}")
+            rows.append("")
+        if tombstones:
+            if not names:
+                rows.append("_(no adopted harnesses yet in this domain)_")
+                rows.append("")
+            rows += ["## Tasks without a transferable entry", ""]
+            for name in tombstones:
+                ed = self.dir / "harnesses" / name
+                reason = _field(ed / "NO_ENTRY.md", "reason") or "unknown"
+                rows.append(f"- `{name}` — {reason} (`harnesses/{name}/NO_ENTRY.md`)")
             rows.append("")
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index.write_text("\n".join(rows), encoding="utf-8")

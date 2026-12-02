@@ -215,16 +215,18 @@ def _restore_libraries(
         lib = libraries.get(mode)
         sel = selections.get(mode) or {}
         label = str(sel.get("chosen_label") or "")
-        if (
-            not lib
-            or not label
-            or not sel.get("ok")
-            or not library_store.has_experience(sel.get("experience"))
-        ):
+        exp = sel.get("experience")
+        has_exp = library_store.has_experience(exp)
+        has_tomb = library_store.has_tombstone(exp)
+        if not lib or not label or not sel.get("ok") or not (has_exp or has_tomb):
             continue
         n = Namespace(adapter.spec.name, adapter.substrate.name, mode, k, seed, tag)
-        tree = harness_tree.read_tree(surface, n.task_dir(runs_root, task_id) / "harnesses" / label)
-        if not tree:
+        tree = (
+            harness_tree.read_tree(surface, n.task_dir(runs_root, task_id) / "harnesses" / label)
+            if has_exp
+            else {}
+        )
+        if has_exp and not tree:
             continue
         lib.add(
             task_id,
@@ -232,7 +234,7 @@ def _restore_libraries(
             why=str(sel.get("why") or ""),
             label=label,
             run_id=str(sel.get("chosen_run_id") or ""),
-            experience=sel.get("experience") or {},
+            experience=exp or {},
         )
 
 
@@ -605,7 +607,10 @@ def _run_one_mode(
     chosen = candidates.get(sel.chosen_label)
     if sel.ok and chosen is not None and not chosen.delivered:
         res.errors.append(f"{mode}: selected run {chosen.run_id} produced no deliverable")
-    if mode_lib and sel.ok and library_store.has_experience(sel.experience):
+    if mode_lib and sel.ok and (
+        library_store.has_experience(sel.experience)
+        or library_store.has_tombstone(sel.experience)
+    ):
         mode_lib.add(
             task_id,
             chosen_tree,
