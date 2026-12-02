@@ -34,8 +34,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from stat import S_IMODE
+from uuid import uuid4
 
 from .. import config
 from ..core import judge as J
@@ -149,7 +152,25 @@ def judge_bases(adapter, ns_dir: Path) -> int:
         print(f"no reference executions recorded under {ns_dir}; wrote nothing", flush=True)
         return 2
     out = ns_dir / "base_judged.json"
-    out.write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+    payload = json.dumps(rows, indent=1, default=str)
+    try:
+        existing_mode = S_IMODE(out.stat().st_mode)
+    except FileNotFoundError:
+        existing_mode = None
+
+    # Stage beside the destination so a short write leaves the last complete grades readable.
+    staged = out.with_name(f".{out.name}.{uuid4().hex}.tmp")
+    # Keep partial bytes private during a replacement, even with a permissive umask.
+    stage_mode = 0o666 if existing_mode is None else existing_mode & 0o600
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stage_mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+        if existing_mode is not None:
+            staged.chmod(existing_mode)
+        staged.replace(out)
+    finally:
+        staged.unlink(missing_ok=True)
     graded = sum(1 for r in rows if r["score"] is not None)
     print(f"wrote {out}: {len(rows)} row(s), {graded} graded")
     return 0 if graded == len(rows) else 2
