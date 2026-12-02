@@ -120,3 +120,29 @@ task selection.
 
 Refinement, judging, and reporting use `harness2`, `harness2-judge`, and
 `harness2-report`; each supports `--help`.
+
+### Confirming experience after delivery
+
+Applications embedding `run_task` can postpone publishing a new lesson until
+they have validated and delivered the selected output. Pass a library to keep
+using earlier lessons during refinement.
+
+```python
+result = run_task(task_id, 1, adapter=adapter, prop=proposer, runs_root=runs_root,
+                  modes=("agg",), library=library, defer_learning=True)
+selected = result.selections.get("agg", {})
+if selected.get("ok") and selected.get("chosen_run_dir"):
+    # Application code validates the files and returns True after delivery.
+    delivered = validate_and_deliver(selected["chosen_run_dir"])
+    lesson = result.pending_experience.get("agg")
+    if delivered and result.status in ("ok", "skipped") and lesson:
+        lesson.confirm()
+```
+
+Each selection with a valid new lesson has its own confirmation. An unconfirmed
+lesson stays out of the library across cached resumes. A cached task returns
+the pending lesson again, including when resumed with the default arguments.
+Confirmation is recorded in the task summary so a later resume can rebuild
+the library. A new execution creates a new selection and invalidates an older
+confirmation handle. Existing summaries and ordinary sweeps retain automatic
+publication.

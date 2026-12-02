@@ -27,6 +27,7 @@ import re
 import traceback
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -199,21 +200,19 @@ def _tree_is_base(surface, base_tree: harness_tree.Tree, tree: harness_tree.Tree
 
 
 def _restore_libraries(
-    task_id: str,
-    k: int,
     adapter: BenchmarkAdapter,
     runs_root: Path,
     modes: Sequence[str],
-    seed: int | None,
     tag: str,
     libraries: dict[str, library_store.Library],
-    selections: dict,
+    res: TaskResult,
+    summary_path: Path,
 ) -> None:
     """Replay a skipped task into its libraries from the saved chosen harness."""
     surface = adapter.substrate.surface()
     for mode in modes:
         lib = libraries.get(mode)
-        sel = selections.get(mode) or {}
+        sel = res.selections.get(mode) or {}
         label = str(sel.get("chosen_label") or "")
         if (
             not lib
@@ -222,18 +221,55 @@ def _restore_libraries(
             or not library_store.has_experience(sel.get("experience"))
         ):
             continue
-        n = Namespace(adapter.spec.name, adapter.substrate.name, mode, k, seed, tag)
-        tree = harness_tree.read_tree(surface, n.task_dir(runs_root, task_id) / "harnesses" / label)
+        n = Namespace(adapter.spec.name, adapter.substrate.name, mode, res.k, res.seed, tag)
+        tree = harness_tree.read_tree(
+            surface, n.task_dir(runs_root, res.task_id) / "harnesses" / label
+        )
         if not tree:
             continue
+        if sel.get("experience_publication") == "pending":
+            res.pending_experience[mode] = PendingExperience(
+                summary_path, mode, sel["selected_at"], lib, tree
+            )
+            continue
         lib.add(
-            task_id,
+            res.task_id,
             tree,
             why=str(sel.get("why") or ""),
             label=label,
             run_id=str(sel.get("chosen_run_id") or ""),
             experience=sel.get("experience") or {},
         )
+
+
+@dataclass(frozen=True)
+class PendingExperience:
+    """A lesson tied to one selection. Confirm after the caller accepts its output."""
+
+    _summary_path: Path
+    _mode: str
+    _selected_at: str
+    _library: library_store.Library
+    _tree: harness_tree.Tree
+
+    def confirm(self) -> None:
+        """Record approval, then publish. A failed write can be retried or replayed."""
+        with _summary_lock(self._summary_path):
+            record = json.loads(self._summary_path.read_text())
+            sel = record["selections"].get(self._mode) or {}
+            if sel.get("selected_at") != self._selected_at:
+                raise ValueError("cannot confirm experience for a superseded selection")
+            if sel["experience_publication"] == "pending":
+                sel["experience_publication"] = "confirmed"
+                _save_summary(self._summary_path, record)
+            self._library.add(
+                record["task_id"],
+                self._tree,
+                why=sel["why"],
+                label=sel["chosen_label"],
+                run_id=sel["chosen_run_id"],
+                experience=sel["experience"],
+            )
 
 
 @dataclass
@@ -248,6 +284,7 @@ class TaskResult:
     selections: dict = field(default_factory=dict)
     base: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    pending_experience: dict[str, PendingExperience] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict:
         return {
@@ -303,59 +340,72 @@ def _load_old(path: Path) -> dict:
         return {}
 
 
-def _write_summary(summary_path: Path, res: TaskResult) -> None:
-    """Merge `res` into the summary under an flock, atomically, deriving the merged status.
-
-    Modes may be written by separate processes, so records accumulate per mode.
-    """
+@contextmanager
+def _summary_lock(summary_path: Path):
     import fcntl
 
-    lock = summary_path.with_suffix(".lock")
-    with open(lock, "w") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
-        try:
-            merged = res.to_dict()
-            if summary_path.is_file():
-                old = _load_old(summary_path)
-                inputs_changed = (
-                    res.inputs is not None
-                    and old.get("inputs") is not None
-                    and old.get("inputs") != res.inputs
-                )
-                if not inputs_changed:
-                    for key in ("modes", "selections"):
-                        prev = _modes_of(old) if key == "modes" else dict(old.get(key) or {})
-                        prev.update(merged.get(key) or {})
-                        merged[key] = prev
+    with summary_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
-                    merged["errors"] = list(merged.get("errors") or [])
-                    seen = {json.dumps(e, sort_keys=True, default=str) for e in merged["errors"]}
-                    for e in old.get("errors") or []:
-                        if e == "no base rollout produced anything" and res.status in (
-                            "ok",
-                            "partial",
-                        ):
-                            continue
-                        mode = str(e).partition(":")[0]
-                        if (
-                            (res.modes.get(mode) or {}).get("ok")
-                            and (res.selections.get(mode) or {}).get("ok")
-                            and (res.selections.get(mode) or {}).get("chosen_label")
-                        ):
-                            continue
-                        if json.dumps(e, sort_keys=True, default=str) not in seen:
-                            merged["errors"].append(e)
-                    if merged.get("status") in ("ok", "partial"):
-                        merged["status"] = _merged_status(merged)
-                # else: the previous summary answered a different question. Its mode
-                # records and selections were derived from the old inputs and must not
-                # be re-used under the new digest, otherwise a later run would skip
-                # recomputation for results that are already stale.
-            tmp = summary_path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(merged, indent=2, default=str))
-            os.replace(tmp, summary_path)
-        finally:
-            fcntl.flock(lf, fcntl.LOCK_UN)
+
+def _save_summary(path: Path, record: dict) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(record, indent=2, default=str))
+    os.replace(tmp, path)
+
+
+def _write_summary(summary_path: Path, res: TaskResult) -> None:
+    """Merge mode records under the summary lock; different modes may run independently."""
+    with _summary_lock(summary_path):
+        merged = res.to_dict()
+        if summary_path.is_file():
+            old = _load_old(summary_path)
+            inputs_changed = (
+                res.inputs is not None
+                and old.get("inputs") is not None
+                and old.get("inputs") != res.inputs
+            )
+            if not inputs_changed:
+                merged["modes"] = {**_modes_of(old), **res.modes}
+                selections = dict(old.get("selections") or {})
+                for mode, sel in res.selections.items():
+                    prior = selections.get(mode) or {}
+                    # A concurrent delivery may have confirmed this exact selection
+                    # since the scheduler checkpointed its first mode.
+                    if (
+                        sel.get("experience_publication") == "pending"
+                        and prior.get("experience_publication") == "confirmed"
+                        and prior["selected_at"] == sel["selected_at"]
+                    ):
+                        continue
+                    selections[mode] = sel
+                merged["selections"] = selections
+
+                merged["errors"] = list(merged.get("errors") or [])
+                seen = {json.dumps(e, sort_keys=True, default=str) for e in merged["errors"]}
+                for e in old.get("errors") or []:
+                    if e == "no base rollout produced anything" and res.status in (
+                        "ok",
+                        "partial",
+                    ):
+                        continue
+                    mode = str(e).partition(":")[0]
+                    if (
+                        (res.modes.get(mode) or {}).get("ok")
+                        and (res.selections.get(mode) or {}).get("ok")
+                        and (res.selections.get(mode) or {}).get("chosen_label")
+                    ):
+                        continue
+                    if json.dumps(e, sort_keys=True, default=str) not in seen:
+                        merged["errors"].append(e)
+                if merged.get("status") in ("ok", "partial"):
+                    merged["status"] = _merged_status(merged)
+            # else: the previous summary answered a different question. Its mode
+            # records and selections were derived from the old inputs and must not
+            # be re-used under the new digest, otherwise a later run would skip
+            # recomputation for results that are already stale.
+        _save_summary(summary_path, merged)
 
 
 def _resolve_libraries(
@@ -460,7 +510,7 @@ def _resume(
     res.modes = cached_modes
     res.selections = cached_sels
     res.errors = got.get("errors", [])
-    _restore_libraries(task_id, k, adapter, runs_root, modes, seed, tag, mode_libs, res.selections)
+    _restore_libraries(adapter, runs_root, modes, tag, mode_libs, res, summary_path)
     return True
 
 
@@ -535,6 +585,8 @@ def _run_one_mode(
     base_tree: harness_tree.Tree,
     surface,
     pool_policy: str,
+    defer_learning: bool,
+    summary_path: Path,
     res: TaskResult,
 ) -> None:
     """Run one recursion mode over the shared bases, select a final, and record it on `res`."""
@@ -606,6 +658,12 @@ def _run_one_mode(
     if sel.ok and chosen is not None and not chosen.delivered:
         res.errors.append(f"{mode}: selected run {chosen.run_id} produced no deliverable")
     if mode_lib and sel.ok and library_store.has_experience(sel.experience):
+        if defer_learning:
+            d["experience_publication"] = "pending"
+            res.pending_experience[mode] = PendingExperience(
+                summary_path, mode, d["selected_at"], mode_lib, chosen_tree
+            )
+            return
         mode_lib.add(
             task_id,
             chosen_tree,
@@ -630,6 +688,7 @@ def run_task(
     libraries: dict[str, library_store.Library] | None = None,
     selector_prop: Proposer | None = None,
     pool_policy: str = "finals",
+    defer_learning: bool = False,
 ) -> TaskResult:
     """k shared reference executions -> every mode -> blind selection per mode -> summary.json.
 
@@ -637,6 +696,10 @@ def run_task(
     caller's job. `pool_policy` is "finals" -- exactly the k finals per mode, the published
     convention and the only pool this release builds; it is a parameter rather than a literal
     only so the cost claim at k=1 (no selector session) stays legible at the call site.
+
+    With defer_learning=True, new lessons appear in result.pending_experience by mode.
+    Call confirm() on a lesson after accepting delivery. A cached selection retains its
+    original approval state, including on resume by a caller using the default policy.
     """
     if int(k) < 1:
         raise ValueError(f"k must be positive, got {k!r}")
@@ -709,6 +772,8 @@ def run_task(
                 base_tree=base_tree,
                 surface=surface,
                 pool_policy=pool_policy,
+                defer_learning=defer_learning,
+                summary_path=summary_path,
                 res=res,
             )
         except Exception as exc:
