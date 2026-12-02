@@ -34,6 +34,7 @@ _CHOICE = re.compile(r"```choice\s*\n?\s*([A-Za-z0-9_-]+)\s*\n?\s*```", re.S)
 _WHY = re.compile(r"<why>(.*?)</why>", re.S)
 _EXP = re.compile(r"<experience>(.*?)</experience>", re.S)
 _EDITS = re.compile(r"<edits>(.*?)</edits>", re.S)
+_NO_ENTRY = re.compile(r"(?m)^\s*NO_ENTRY\s*$")
 
 _T = TypeVar("_T")
 
@@ -482,15 +483,24 @@ def _distil(
         reply = prop.call(mission, exp_root, f"experience.{sel.mode}{sel.k}")
     except ProposerError as exc:
         sel.usd += exc.cost_usd
-        return {}
+        return {
+            "status": "session_failed",
+            "attempts": exc.attempts,
+            "error": str(exc),
+        }
     sel.usd += reply.cost_usd
     edits = _EDITS.search(reply.text)
-    if edits:
-        (root / "edits.md").write_text(edits.group(1).strip() + "\n", encoding="utf-8")
+    edits_text = edits.group(1).strip() if edits else ""
+    if edits_text:
+        (root / "edits.md").write_text(edits_text + "\n", encoding="utf-8")
     m = _EXP.search(reply.text)
     if not m:
-        return {}
-    out: dict = {}
+        out: dict = {"status": "declined" if _NO_ENTRY.search(reply.text) else "malformed"}
+        if edits_text:
+            out["edits"] = edits_text
+        context.assert_tree_has_no_grader_verdicts({"NO_ENTRY.md": json.dumps(out)})
+        return out
+    out = {}
     for line in m.group(1).strip().splitlines():
         if ":" in line:
             key, _, val = line.partition(":")
@@ -498,8 +508,12 @@ def _distil(
             if key in ("cue", "lesson", "evidence", "confidence"):
                 out[key] = val.strip()
     if not all(out.get(key) for key in ("cue", "lesson", "evidence")):
-        return {}
-    if edits:
-        out["edits"] = edits.group(1).strip()
+        tombstone: dict = {"status": "malformed"}
+        if edits_text:
+            tombstone["edits"] = edits_text
+        context.assert_tree_has_no_grader_verdicts({"NO_ENTRY.md": json.dumps(tombstone)})
+        return tombstone
+    if edits_text:
+        out["edits"] = edits_text
     context.assert_tree_has_no_grader_verdicts({"EXPERIENCE.md": json.dumps(out)})
     return out
