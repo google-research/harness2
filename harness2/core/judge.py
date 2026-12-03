@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -165,15 +166,22 @@ def write(rows: Sequence[Scored], path: Path | str) -> Path:
 
     The JSON is staged beside the destination and renamed over it, so a write that stops
     partway — a full disk, an interrupted run — cannot truncate the previous judged.json.
+    A failed attempt takes its staging file with it, and the staging name is unique per
+    thread, so an interrupted publish leaves neither a truncated result nor litter.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(
-        json.dumps(
-            [r.__dict__ | {"frac": r.frac, "graded": r.graded} for r in rows], indent=2, default=str
-        ),
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(
+            json.dumps(
+                [r.__dict__ | {"frac": r.frac, "graded": r.graded} for r in rows],
+                indent=2,
+                default=str,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path

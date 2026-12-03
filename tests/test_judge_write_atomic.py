@@ -73,6 +73,9 @@ class JudgeWriteAtomicTests(unittest.TestCase):
 
         self.assertEqual(self.dest.read_text(encoding="utf-8"), previous)
         self.assertEqual(json.loads(self.dest.read_text(encoding="utf-8"))[0]["task_id"], "previous")
+        # And it takes its staging file with it: the directory holds the previous result
+        # and nothing else, so a failed publish leaves no half-written sibling behind.
+        self.assertEqual(sorted(p.name for p in self.dest.parent.glob("*.tmp")), [])
 
     def test_successful_write_replaces_the_previous_contents(self):
         self.seed('[{"task_id": "previous"}]')
