@@ -304,15 +304,47 @@ def _load_old(path: Path) -> dict:
 
 
 def _write_summary(summary_path: Path, res: TaskResult) -> None:
-    """Merge `res` into the summary under an flock, atomically, deriving the merged status.
+    """Merge `res` into the summary under an exclusive lock, atomically, deriving status.
 
     Modes may be written by separate processes, so records accumulate per mode.
+
+    Locking is cross-platform: POSIX uses ``fcntl.flock``; Windows falls back to
+    ``msvcrt.locking`` (local portability shim, not upstream behavior).
     """
-    import fcntl
+    try:
+        import fcntl
+
+        def _acquire(lf):
+            fcntl.flock(lf, fcntl.LOCK_EX)
+
+        def _release(lf):
+            fcntl.flock(lf, fcntl.LOCK_UN)
+    except ImportError:
+        import msvcrt
+        import time
+
+        def _acquire(lf):
+            lf.write(" ")
+            lf.flush()
+            lf.seek(0)
+            for _ in range(600):
+                try:
+                    msvcrt.locking(lf.fileno(), msvcrt.LK_NBLCK, 1)
+                    return
+                except OSError:
+                    time.sleep(0.1)
+            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
+
+        def _release(lf):
+            lf.seek(0)
+            try:
+                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
 
     lock = summary_path.with_suffix(".lock")
     with open(lock, "w") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+        _acquire(lf)
         try:
             merged = res.to_dict()
             if summary_path.is_file():
@@ -355,7 +387,7 @@ def _write_summary(summary_path: Path, res: TaskResult) -> None:
             tmp.write_text(json.dumps(merged, indent=2, default=str))
             os.replace(tmp, summary_path)
         finally:
-            fcntl.flock(lf, fcntl.LOCK_UN)
+            _release(lf)
 
 
 def _resolve_libraries(
