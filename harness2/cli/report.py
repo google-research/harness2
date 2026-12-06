@@ -24,7 +24,6 @@ fell-back counts and improver spend come from the task summaries.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -40,8 +39,8 @@ def _spend_and_fallbacks(ns_dir: Path, modes: tuple[str, ...], k: int) -> tuple[
     usd: dict[tuple[str, int], float] = {}
     for summary_path in sorted(ns_dir.glob("*/summary.json")):
         try:
-            summary = json.loads(summary_path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            summary = SCHED.read_task_summary(summary_path)
+        except (OSError, ValueError) as exc:
             print(f"  ! skipping unreadable {summary_path}: {exc}", flush=True)
             continue
         records = SCHED._modes_of(summary)

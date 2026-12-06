@@ -296,7 +296,8 @@ def _merged_status(merged: dict) -> str:
     return "ok" if ok else "partial"
 
 
-def _read_summary(path: Path) -> dict:
+def read_task_summary(path: Path) -> dict:
+    """Decode a saved task summary, requiring an object at the root."""
     summary = json.loads(path.read_text())
     if not isinstance(summary, dict):
         raise ValueError("expected a JSON object")
@@ -317,7 +318,7 @@ def _write_summary(summary_path: Path, res: TaskResult) -> None:
             merged = res.to_dict()
             if summary_path.is_file():
                 try:
-                    old = _read_summary(summary_path)
+                    old = read_task_summary(summary_path)
                 except (OSError, ValueError):
                     old = {}
                 inputs_changed = (
@@ -399,7 +400,7 @@ def _resume(
     answers to a different question, so they are re-derived rather than reported as complete.
     """
     try:
-        got = _read_summary(summary_path)
+        got = read_task_summary(summary_path)
     except (OSError, ValueError) as exc:
         print(
             f"  [{task_id}] unreadable summary.json ({type(exc).__name__}: {exc}); re-running",
