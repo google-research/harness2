@@ -39,6 +39,7 @@ from pathlib import Path
 
 from .. import config
 from ..core import judge as J
+from ..core.schedule import read_task_summary
 from . import _common as C
 
 _DERIVED = ("frac", "graded")
@@ -100,8 +101,8 @@ def collect_selections(ns_dir: Path, modes: tuple[str, ...]) -> list[dict]:
     out: list[dict] = []
     for summary_path in sorted(ns_dir.glob("*/summary.json")):
         try:
-            summary = json.loads(summary_path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            summary = read_task_summary(summary_path)
+        except (OSError, ValueError) as exc:
             print(f"  ! skipping unreadable {summary_path}: {exc}", flush=True)
             continue
         for mode in modes:
@@ -116,8 +117,8 @@ def judge_bases(adapter, ns_dir: Path) -> int:
     rows, legacy = [], 0
     for summary_path in sorted(ns_dir.glob("*/summary.json")):
         try:
-            summary = json.loads(summary_path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            summary = read_task_summary(summary_path)
+        except (OSError, ValueError) as exc:
             print(f"  ! skipping unreadable {summary_path}: {exc}", flush=True)
             continue
         task_id = summary.get("task_id", "")
