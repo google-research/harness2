@@ -37,7 +37,7 @@ from .. import config
 from ..core import runmark as RM
 from ..core import tree as HT
 from ..core.tree import SurfaceSpec
-from .base import Install, Launcher, RunRequest
+from .base import Install, Launcher, RunRequest, write_context_files
 
 OPENCODE_SURFACE = SurfaceSpec(
     name="opencode",
@@ -196,13 +196,7 @@ class OpencodeSubstrate:
         staged = Path(tempfile.mkdtemp(prefix=f"adapt-oc-{mode}-"))
         try:
             shutil.copytree(tree_dir, staged, dirs_exist_ok=True)
-
-            for key, body in ctx.items():
-                if key.startswith("file:"):
-                    rel = HT.normalize_rel(key[len("file:") :])
-                    p = staged / rel
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(body, encoding="utf-8")
+            write_context_files(staged, ctx)
 
             if mode == "home_dir_jinja":
                 composed = compose_prompt(staged)

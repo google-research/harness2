@@ -34,7 +34,7 @@ from .. import config
 from ..core import runmark as RM
 from ..core import tree as HT
 from ..core.tree import SurfaceSpec
-from .base import Install, Launcher, RunRequest
+from .base import Install, Launcher, RunRequest, write_context_files
 
 CODEX_SURFACE = SurfaceSpec(
     name="codex",
@@ -129,17 +129,23 @@ class CodexSubstrate:
         if not HT.is_tree(CODEX_SURFACE, tree_dir):
             raise ValueError(f"{tree_dir} is not a codex harness tree (no AGENTS.md)")
         staged = Path(tempfile.mkdtemp(prefix="adapt-cx-root-"))
-        for entry in CODEX_ROOT_ENTRIES:
-            src = tree_dir / entry
-            if not src.exists():
-                continue
-            if src.is_dir():
-                shutil.copytree(src, staged / entry)
-            else:
-                shutil.copy2(src, staged / entry)
+        try:
+            for entry in CODEX_ROOT_ENTRIES:
+                src = tree_dir / entry
+                if not src.exists():
+                    continue
+                if src.is_dir():
+                    shutil.copytree(src, staged / entry)
+                else:
+                    shutil.copy2(src, staged / entry)
+            write_context_files(staged, ctx)
+            fingerprint = RM.fingerprint(tree_dir)
+        except BaseException:
+            shutil.rmtree(staged, ignore_errors=True)
+            raise
         return Install(
             staging_dir=staged,
-            fingerprint=RM.fingerprint(tree_dir),
+            fingerprint=fingerprint,
             extras={
                 "install_mode": "codex_root",
                 **{k: v for k, v in ctx.items() if not k.startswith("file:")},
