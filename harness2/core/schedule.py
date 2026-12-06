@@ -347,6 +347,13 @@ def _write_summary(summary_path: Path, res: TaskResult) -> None:
                             merged["errors"].append(e)
                     if merged.get("status") in ("ok", "partial"):
                         merged["status"] = _merged_status(merged)
+                    elif res.status == "base-failed" and any(
+                        (record or {}).get("ok")
+                        and (merged["selections"].get(mode) or {}).get("ok")
+                        and (merged["selections"].get(mode) or {}).get("chosen_label")
+                        for mode, record in merged["modes"].items()
+                    ):
+                        merged["status"] = "partial"
                 # else: the previous summary answered a different question. Its mode
                 # records and selections were derived from the old inputs and must not
                 # be re-used under the new digest, otherwise a later run would skip
@@ -403,7 +410,8 @@ def _resume(
             flush=True,
         )
         return False
-    if got.get("status") not in ("ok", "partial"):
+    # Older summaries can record a base failure beside another mode's valid selection.
+    if got.get("status") not in ("ok", "partial", "base-failed"):
         return False
     recorded_inputs = got.get("inputs")
     if recorded_inputs is not None and res.inputs is not None and recorded_inputs != res.inputs:
