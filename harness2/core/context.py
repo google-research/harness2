@@ -254,10 +254,27 @@ def _write_rollout(dest: Path, r: RunView, adapter, trunc: int, names_only: bool
             shutil.copy2(img, t)
         except OSError:
             pass
-    for name, body in per_file.items():
+    filenames = {}
+    for name in per_file:
         safe = str(name).replace("/", "__") or "unnamed"
         suffix = "" if safe.endswith(".txt") else ".txt"
-        (d / f"{safe}{suffix}").write_text(str(body), encoding="utf-8")
+        filenames[name] = f"{safe}{suffix}"
+    reserved = set(filenames.values())
+    written: set[str] = set()
+    index_entries = []
+    for name, body in per_file.items():
+        filename = filenames[name]
+        if filename in written:
+            stem = filename.removesuffix(".txt")
+            number = 2
+            while f"{stem}-{number}.txt" in reserved:
+                number += 1
+            filename = f"{stem}-{number}.txt"
+            reserved.add(filename)
+        written.add(filename)
+        (d / filename).write_text(str(body), encoding="utf-8")
+        target = f" → `{filename}`" if name != filename else ""
+        index_entries.append(f"- `{name}`{target}  ({len(str(body)):,} chars extracted)")
     raw_fn = getattr(adapter, "deliverable_assets", None)
     raw_names: list[str] = []
     for src in raw_fn(r.run_dir) if callable(raw_fn) else []:
@@ -276,7 +293,7 @@ def _write_rollout(dest: Path, r: RunView, adapter, trunc: int, names_only: bool
     )
     (d / "INDEX.md").write_text(
         f"# {r.label} produced {len(per_file)} file(s)\n\n"
-        + "\n".join(f"- `{n}`  ({len(str(b)):,} chars extracted)" for n, b in per_file.items())
+        + "\n".join(index_entries)
         + "\n\nEach `.txt` is the artifact converted to text by the SAME reader the "
         "work\nis assessed through, so reason about correctness from these -- an "
         "artifact\nthat does not survive that conversion is treated as unreadable "
