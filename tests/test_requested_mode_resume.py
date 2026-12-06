@@ -19,6 +19,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from harness2.core import schedule
 from harness2.core.proposer import ProposerError
@@ -26,6 +27,43 @@ from harness2.demo import DemoAdapter, DemoProposer
 
 
 class RequestedModeResumeTests(unittest.TestCase):
+    def test_base_failure_in_one_mode_keeps_other_mode_resumable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            adapter = DemoAdapter(Path(temporary))
+            proposer = DemoProposer(adapter.spec.channels["proposer"])
+
+            def run(mode):
+                return schedule.run_task(
+                    "ledger-1",
+                    2,
+                    adapter=adapter,
+                    prop=proposer,
+                    runs_root=adapter.spec.runs_root,
+                    modes=(mode,),
+                )
+
+            self.assertEqual(run("agg").status, "ok")
+            summary = adapter.spec.runs_root / "demo-oc-agg2/ledger-1/summary.json"
+            with patch.object(
+                adapter, "execute", side_effect=RuntimeError("executor down")
+            ) as execute:
+                self.assertEqual(run("seq").status, "base-failed")
+                record = json.loads(summary.read_text())
+                self.assertTrue(record["selections"]["agg"]["ok"])
+                self.assertFalse(record["selections"]["seq"]["ok"])
+                execute.reset_mock()
+                resumed = run("agg")
+                self.assertEqual(resumed.status, "skipped")
+                execute.assert_not_called()
+                self.assertEqual(record["status"], "partial")
+                self.assertEqual(run("seq").status, "base-failed")
+                self.assertGreater(execute.call_count, 0)
+                record["status"] = "base-failed"
+                summary.write_text(json.dumps(record))
+                execute.reset_mock()
+                self.assertEqual(run("agg").status, "skipped")
+                execute.assert_not_called()
+
     def test_valid_parallel_mode_resumes_when_sequential_selection_failed(self):
         class SequentialFailure(DemoProposer):
             def call(self, mission, context_dir, label, **kwargs):
