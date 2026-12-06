@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Protocol, runtime_checkable
 
+from ..core import tree as HT
 from ..core.tree import SurfaceSpec
 
 
@@ -80,4 +81,23 @@ class Substrate(Protocol):
         command and never starts any part of the model chain."""
 
 
-__all__ = ["Install", "RunRequest", "Launcher", "Substrate"]
+def write_context_files(staged: Path, ctx: Mapping[str, str]) -> None:
+    """Write every `file:<rel>` entry in `ctx` under `staged`, rejecting path escapes."""
+    staged_root = staged.resolve()
+    for key, body in ctx.items():
+        if not key.startswith("file:"):
+            continue
+        rel = HT.normalize_rel(key[len("file:") :])
+        if not rel or rel == "." or Path(rel).is_absolute() or Path(rel).drive:
+            raise ValueError(f"invalid context file path: {key!r}")
+        dest = staged / rel
+        resolved = dest.resolve()
+        if resolved == staged_root or not resolved.is_relative_to(staged_root):
+            raise ValueError(f"context file path escapes staging dir: {key!r}")
+        if dest.is_symlink():
+            raise ValueError(f"context file target is a symlink: {key!r}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(body, encoding="utf-8")
+
+
+__all__ = ["Install", "RunRequest", "Launcher", "Substrate", "write_context_files"]
