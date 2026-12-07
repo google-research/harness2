@@ -8,9 +8,11 @@ surface is a single ``methods.md`` guidance file; the base harness is empty (v0)
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
+from . import config
 from .core import tree as harness_tree
 from .core.proposer import Proposer, Reply
 from .core.spec import BenchSpec, BenchPrompts, ChannelSpec
@@ -122,27 +124,21 @@ class FsRsiAdapter:
 
 
 class FsRsiProposer(Proposer):
-    """Scripted proposer for a first flow test; a model proposer replaces this later."""
+    """Model proposer via the company Claude gateway (ai-gateway.infraway.co)."""
 
-    guidance = (
-        "当本次金额（核准额或扣减额）无法核定时，审核结论必须为「补充信息」，且建议核准、"
-        "额外扣减写「待核对」，不得给出具体金额或 0。住宿明细缺失或读取失败时，逐项指出"
-        "缺少的日期与申报项目，保留无法确定的金额。"
-    )
-
-    def call(self, mission, context_dir, label, **kwargs) -> Reply:
-        context = Path(context_dir)
-        workspace = context / "harness"
-        if label.startswith("experience."):
-            return Reply(label=label, text="NO_ENTRY", ok=True, attempts=1, workspace=None)
-        (workspace / "methods.md").write_text(self.guidance, encoding="utf-8")
-        return Reply(
-            label=label,
-            text="<notes>added need_info and missing-lines guidance</notes>",
-            ok=True,
-            attempts=1,
-            workspace=workspace,
+    def env(self) -> dict[str, str]:
+        e = config.scrub_env()
+        e.update(
+            {
+                "ANTHROPIC_BASE_URL": os.environ.get(
+                    "ANTHROPIC_BASE_URL", "https://ai-gateway.infraway.co"
+                ),
+                "ANTHROPIC_AUTH_TOKEN": os.environ.get("ANTHROPIC_AUTH_TOKEN", ""),
+                "ANTHROPIC_MODEL": "claude-opus-5-5",
+                "CLAUDE_CODE_USE_VERTEX": "0",
+            }
         )
+        return e
 
 
 def run(root: Path, task_ids: list[str], k: int = 1, mode: str = "agg") -> dict:
