@@ -357,3 +357,92 @@ At k=1, 15 tasks regressed because unverified harness edits broke previously-wor
 | runs_full_k2/ | Pro | parallel | 2 | 64 | ~0% (bimodal) | 5.9% | **+5.9 pts** |
 | runs_flash_k1/ | Flash | parallel | 1 | 53 | ~0% (bimodal) | 11.4% | **+11.4 pts** |
 | runs_full_k2_seq/ | Pro | seq | 2 | 65 | ~0% (bimodal) | 6.8% | **+6.8 pts** |
+| runs_flash_k2_seq/ | Flash | seq | 2 | 61 | ~0% (bimodal) | 13.0% | **+13.0 pts** |
+| runs_flash_k2_seq (k=3) | Flash | seq | 3 | 63 | ~0% (bimodal) | 13.2% | **+13.2 pts** |
+
+---
+
+## Experiment: Flash k=3 sequential — convergence test (Nov 23–24 2026)
+
+**Config:** gemini-2.5-flash, k=3 sequential, all 65 tasks, resuming from `runs_flash_k2_seq` into `jb-oc-agg3` namespace.
+
+**Result:** 13.2% avg adapted, 44 tasks scoring >0, 0 regressions.
+
+**Full k scaling curve (Flash, sequential):**
+
+| k | Avg adapted | Tasks >0 | Delta vs previous |
+|---|---|---|---|
+| 1 (parallel) | 11.4% | 30 | — |
+| 2 (sequential) | 13.0% | 41 | +1.6 pts, +11 tasks |
+| 3 (sequential) | 13.2% | 44 | +0.2 pts, +3 tasks |
+
+**Key finding — diminishing returns confirmed:** k=1→2 added 1.6 points and 11 tasks; k=2→3 adds only 0.2 points and 3 tasks. The system converges — k=2 sequential is the practical sweet spot. This directly answers the "why not more rounds?" question: the gains compress sharply and don't justify the additional cost.
+
+---
+
+## Experiment: Pro k=3 sequential (Nov 26–30 2026)
+
+**Config:** gemini-2.5-pro executor + improver + judge, k=3 sequential, all 65 tasks, resuming from `runs_full_k2_seq` into `jb-oc-agg3` namespace.
+
+**Results (best base run):**
+- Tasks graded: 63
+- Best base avg: 10.4%
+- Avg adapted: 7.4%
+- Delta: **-3.0%**
+- Improved: 14 | Regressed: 24
+- Tasks scoring >0: 30
+
+**Full Pro k scaling curve (best base):**
+
+| k | Best base avg | Adapted avg | Delta | Improved | Regressed | Tasks >0 |
+|---|---|---|---|---|---|---|
+| 1 (parallel) | 6.6% | 4.6% | -2.0% | 12 | 15 | — |
+| 2 (sequential) | 9.2% | 6.8% | -2.5% | 12 | 22 | 27 |
+| 3 (sequential) | 10.4% | 7.4% | -3.0% | 14 | 24 | 30 |
+
+**Complete comparison — Flash vs Pro, all k (best base):**
+
+| Run | Model | Mode | k | Best base | Adapted | Delta | Improved | Regressed |
+|---|---|---|---|---|---|---|---|---|
+| runs_full | Pro | parallel | 1 | 6.6% | 4.6% | -2.0% | 12 | 15 |
+| runs_full_k2_seq | Pro | seq | 2 | 9.2% | 6.8% | -2.5% | 12 | 22 |
+| runs_full_k2_seq | Pro | seq | 3 | 10.4% | 7.4% | -3.0% | 14 | 24 |
+| runs_flash_k1 | Flash | parallel | 1 | 13.2% | 11.4% | -1.8% | 15 | 20 |
+| runs_flash_k2_seq | Flash | seq | 2 | 18.6% | 13.0% | -5.6% | 14 | 32 |
+| runs_flash_k2_seq | Flash | seq | 3 | 20.8% | 13.2% | -7.7% | 10 | 37 |
+
+**Key finding:** Using best base run as the honest baseline, every configuration shows the adapted harness performing *below* the best base run on average. Regressions increase with k for both models. Flash consistently has a higher best base and adapted score than Pro, but also more regressions at higher k. The adapted harness reliably expands coverage (more tasks producing something) but does not reliably improve peak performance.
+
+**Experiments complete.**
+
+---
+
+## Critical reanalysis: best base run vs average base run (Nov 24 2026)
+
+**Finding:** All previous results used the *average* of two base rollouts per task as the baseline. This was misleading — many tasks had one strong base run and one zero, making the average artificially low. Using the *best* base run per task gives a much more honest picture.
+
+**Revised results using best base run:**
+
+| Run | n | Best base avg | Adapted avg | Delta | Improved | Regressed |
+|---|---|---|---|---|---|---|
+| Flash k=1 parallel | 53 | 13.2% | 11.4% | **-1.8%** | 15 | 20 |
+| Flash k=2 seq | 61 | 18.6% | 13.0% | **-5.6%** | 14 | 32 |
+| Flash k=3 seq | 63 | 20.8% | 13.2% | **-7.7%** | 10 | 37 |
+| Pro k=1 parallel | 52 | 6.6% | 4.6% | **-2.0%** | 12 | 15 |
+| Pro k=2 seq | 65 | 9.2% | 6.8% | **-2.5%** | 12 | 22 |
+
+**Every run shows adapted harness performing below the best base run on average.** Regressions increase with k.
+
+**Task breakdown (Flash k=2 seq):**
+- 6 tasks truly unlocked (zero in all base runs, adapted > 0)
+- 48 tasks had base signal — 14 improved over best base, 32 regressed below best base
+- 7 true hard ceilings (zero in all base and adapted runs)
+
+**Root cause of regressions:** The selection mechanism picks between adapted candidates without seeing scores — it compares deliverables blindly. When one base run scores 60% and another scores 0%, the harness editor sees the 0% run as evidence of failure and over-engineers a fix. The composed harness then displaces the approach that worked in the strong base run.
+
+**What this means for the writeup:**
+- Harness² reliably helps tasks where the base model scores zero (6 truly unlocked)
+- On tasks where the base already has traction, it frequently makes things worse
+- The blind selection mechanism is a key weakness — it can't see that the base sometimes already found the right approach
+- The honest conclusion: Harness² expands coverage (more tasks producing something) but doesn't reliably lift peak performance on tasks the model can already partially do
+- The article needs updating to reflect this more nuanced finding — the current framing overstates the gains
