@@ -344,6 +344,29 @@ def _lens(bp: BenchPrompts) -> str:
     return f"# DOMAIN AND TASK LENS\n\n{body}" if body else ""
 
 
+_SURFACE_FSRSI = """\
+# WHAT YOU CAN CHANGE
+
+The harness is a single always-on file, `methods.md`, holding free-form review guidance appended
+to the agent's system prompt. Every token competes with the review report's own output budget,
+so prefer short, checkable rules over prose.
+
+| path | what it is | when it is in context |
+|---|---|---|
+| `methods.md` | review guidance (decision rules + procedures) | ALWAYS ON |
+
+Rules:
+
+1. `methods.md` is the only editable file. Any other file is OFF the editable surface and
+   silently discarded.
+2. Every change must be traceable to a specific rollout moment in the trajectory you were shown.
+   If you cannot name the moment, the edit is speculation.
+
+Prefer a short DECISION RULE (trigger + supporting evidence + uncertainty that stays explicit)
+over exposition. A rule that states when to answer one way and when to ask for more is worth
+far more than a paragraph of background.
+"""
+
 _INV_TEMPLATE = """\
 # YOUR DIMENSION: INV -- how the agent WORKS
 
@@ -657,6 +680,19 @@ def _build_surface_texts() -> dict[str, _SurfaceText]:
                 "that trigger line in the same edit.",
             ),
             tts_surface=cx_tts,
+        ),
+        "fs-rsi": _SurfaceText(
+            surface_md=_SURFACE_FSRSI,
+            inv=_INV_TEMPLATE.replace(
+                "__LOOP_LEVER__",
+                "`methods.md` guidance -- for example, a rule that forces `need_info` when an "
+                "amount cannot be verified",
+            ),
+            dom=_DOM_TEMPLATE.replace(
+                "__TRIGGER_SENTENCE__",
+                "A domain method lives only as text in `methods.md`: write it in the same edit.",
+            ),
+            tts_surface=_SURFACE_FSRSI,
         ),
     }
 
