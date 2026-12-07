@@ -699,8 +699,10 @@ class LabAdapter:
                     stderr=subprocess.DEVNULL,
                     timeout=req.timeout * 2 + 600,
                 )
-            except subprocess.TimeoutExpired:
-                print(f"  [lab-oc] runner wall-timeout for {req.task_ref} @ {run_id}", flush=True)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"LAB runner wall-timeout for {req.task_ref} @ {run_id}"
+                ) from exc
             dirs.append(self._run_dir(run_id))
         return dirs
 
@@ -749,8 +751,10 @@ class LabAdapter:
                     stderr=subprocess.DEVNULL,
                     timeout=req.timeout + 900,
                 )
-            except subprocess.TimeoutExpired:
-                print(f"  [lab-cx] runner wall-timeout for {req.task_ref} @ {run_id}", flush=True)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"LAB runner wall-timeout for {req.task_ref} @ {run_id}"
+                ) from exc
             dirs.append(self._run_dir(run_id))
         return dirs
 
