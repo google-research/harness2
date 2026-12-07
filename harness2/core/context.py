@@ -229,20 +229,20 @@ def _write_rollout(dest: Path, r: RunView, adapter, trunc: int, names_only: bool
         )
         failure = f"{r.label}: {type(exc).__name__}: {exc}"
 
-    per_file: dict[str, str] = {}
     if names_only:
         _write_listing(dest / "deliverables" / r.label, r.label, _listing(adapter, r.run_dir))
-    else:
+        return failure
+
+    try:
         files_fn = getattr(adapter, "deliverable_files", None)
-        if callable(files_fn):
-            per_file = dict(files_fn(r.run_dir) or {})
+        per_file = dict(files_fn(r.run_dir) or {}) if callable(files_fn) else {}
+        if not per_file:
+            text = adapter.deliverable_text(r.run_dir) or "(no deliverable produced)"
+    except Exception as exc:
+        per_file = {}
+        text = f"(deliverable unavailable: {type(exc).__name__}: {exc})"
     if not per_file:
-        if not names_only:
-            try:
-                text = adapter.deliverable_text(r.run_dir) or "(no deliverable produced)"
-            except Exception as exc:
-                text = f"(deliverable unavailable: {type(exc).__name__}: {exc})"
-            (dest / "deliverables" / f"{r.label}.md").write_text(text, encoding="utf-8")
+        (dest / "deliverables" / f"{r.label}.md").write_text(text, encoding="utf-8")
         return failure
 
     d = dest / "deliverables" / r.label
