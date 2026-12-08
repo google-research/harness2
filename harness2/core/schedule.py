@@ -264,18 +264,11 @@ class TaskResult:
         }
 
 
-def _task_inputs(adapter: BenchmarkAdapter, task_id: str) -> str | None:
-    """The task's own identity: its model-visible prompt plus its source material.
-
-    `None` when the adapter cannot supply them, which keeps the summary check off rather than
-    turning a missing task into a spurious invalidation.
-    """
-    try:
-        prompt = adapter.task_prompt(task_id)
-        files = getattr(adapter, "task_files", None)
-        files_dir = files(task_id) if callable(files) else None
-    except (OSError, RuntimeError, ValueError):
-        return None
+def _task_inputs(adapter: BenchmarkAdapter, task_id: str) -> str:
+    """Fingerprint the current inputs before deciding whether saved results apply."""
+    prompt = adapter.task_prompt(task_id)
+    files = getattr(adapter, "task_files", None)
+    files_dir = files(task_id) if callable(files) else None
     return runmark.inputs_fingerprint(prompt, files_dir)
 
 
