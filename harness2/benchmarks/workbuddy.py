@@ -985,10 +985,10 @@ class WbAdapter:
 
     def score(self, run_dir: Path, task_id: str) -> dict | None:
         """Read the verifier's own score.json; missing or unparseable is a JUDGE failure
-        and returns None, never 0. A rollout the provider cut short before any artifact was
-        written is the same failure, so its verifier zero is not reported as a score."""
+        and returns None, never 0. A provider-interrupted rollout is ungraded even
+        if it left a partial artifact that the verifier could score."""
         run_dir = Path(run_dir)
-        if not self.delivered(run_dir) and self._killed(run_dir):
+        if self._killed(run_dir):
             return None
         payload = _json_or_none(run_dir / "verifier" / "score.json")
         if payload is None:
