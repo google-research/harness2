@@ -30,6 +30,7 @@ from unittest.mock import patch
 from harness2 import config
 from harness2.benchmarks.lab import LabAdapter
 from harness2.core import runmark, schedule
+from harness2.demo import DemoAdapter, DemoProposer
 
 
 class _FakeAdapter:
@@ -110,6 +111,40 @@ class MarkerInputTests(unittest.TestCase):
         runmark.mark_complete(self.run_dir, run_id="r1", inputs="aaaa")
         self.assertTrue(runmark.is_complete(self.run_dir))
         self.assertEqual(runmark.why_not(self.run_dir), "reusable")
+
+
+class ResumeInputReadTests(unittest.TestCase):
+    def test_input_read_failure_does_not_resume_saved_output(self):
+        for method in ("task_prompt", "task_files"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                adapter = DemoAdapter(root)
+                proposer = DemoProposer(adapter.spec.channels["proposer"])
+
+                def run():
+                    return schedule.run_domain(
+                        "accounting",
+                        ["ledger-1"],
+                        1,
+                        adapter=adapter,
+                        prop=proposer,
+                        runs_root=adapter.spec.runs_root,
+                        library_root=root / "library",
+                        modes=("agg",),
+                    )["tasks"][0]
+
+                self.assertEqual(run()["status"], "ok")
+                summary = next(adapter.spec.runs_root.rglob("summary.json"))
+                before = summary.read_bytes()
+                executions = adapter.execution_count
+                with patch.object(adapter, method, side_effect=OSError("inputs unavailable")):
+                    failed = run()
+                self.assertEqual(failed["status"], "exception")
+                self.assertIn("inputs unavailable", failed["error"])
+                self.assertEqual(summary.read_bytes(), before)
+                self.assertEqual(adapter.execution_count, executions)
+                self.assertEqual(run()["status"], "skipped")
+                self.assertEqual(adapter.execution_count, executions)
 
 
 class SummaryInputTests(unittest.TestCase):
