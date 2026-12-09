@@ -381,13 +381,18 @@ def render_events(path: Path, *, obs_trunc: int, max_chars: int, args_trunc: int
             state = part.get("state") if isinstance(part.get("state"), dict) else part
             status = state.get("status", "")
             tin = state.get("input") or part.get("input") or part.get("args")
-            tout = state.get("output") or state.get("result") or part.get("output")
+            tout = state.get("output")
+            if tout is None:
+                tout = state.get("result")
+            if tout is None:
+                tout = part.get("output")
             args = json.dumps(tin, default=str, ensure_ascii=False) if tin is not None else ""
             lines.append(f"[ACTION] {name}({_clip(args, args_cap)})")
             if status == "error":
                 lines.append(f"[OBSERVATION ERROR] {_clip(state.get('error'), obs_trunc)}")
             elif tout is not None:
-                lines.append(f"[OBSERVATION] {_clip(tout, obs_trunc)}")
+                output = "(empty output)" if tout == "" else _clip(tout, obs_trunc)
+                lines.append(f"[OBSERVATION] {output}")
     rendered = "\n".join(lines).strip()
     if not rendered:
         return "(no parseable events in trajectory)"
