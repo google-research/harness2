@@ -21,7 +21,6 @@ deliverable comes through wb_render.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -31,6 +30,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -608,8 +608,9 @@ def run_batch(
             k = short
 
         before = set(_run_dirs(label_dir))
-        digest = hashlib.sha1(f"{label}|{subset.name}|{sorted(todo)}".encode()).hexdigest()[:8]
-        slug = f"{EPHEMERAL_PREFIX}{label_sanitize(label)[:40]}-{digest}"
+        # The label lock is process-local; each runner needs its own job file.
+        suffix = uuid.uuid4().hex[:16]
+        slug = f"{EPHEMERAL_PREFIX}{label_sanitize(label)[:40]}-{suffix}"
         yaml_path = config.wb_repo() / "configs" / "jobs" / f"{slug}.yaml"
         label_dir.mkdir(parents=True, exist_ok=True)
         yaml_path.write_text(
