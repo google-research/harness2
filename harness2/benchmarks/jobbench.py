@@ -548,7 +548,7 @@ print(json.dumps({
 }))
 """
 
-_EXTRACT_CACHE: dict[str, dict] = {}
+_EXTRACT_CACHE: dict[str, tuple[dict | None, dict]] = {}
 
 
 def _extractor_lacks_deps(got: dict) -> bool:
@@ -889,10 +889,17 @@ class JobBenchAdapter:
 
     def _extract(self, run_dir: Path) -> dict:
         """The judge's own extractor in a subprocess; raw text reads as the visible fallback."""
-        key = str(Path(run_dir).resolve())
+        run_dir = Path(run_dir)
+        output_dir = run_dir.resolve()
+        key = str(output_dir)
+        marker = None
+        if output_dir.parent.name == "model_output":
+            # Other processes can reroll the same output directory without clearing this cache.
+            trajectory = output_dir.parent.with_name("model_traj") / output_dir.name
+            marker = RM.read_mark(trajectory)
         hit = _EXTRACT_CACHE.get(key)
-        if hit is not None:
-            return hit
+        if hit is not None and hit[0] == marker:
+            return hit[1]
         judge_py = config.jb_repo() / "eval" / "judge.py"
         py = config.JB_JUDGE_PYTHON if config.JB_JUDGE_PYTHON.is_file() else Path(sys.executable)
         got: dict | None = None
@@ -915,8 +922,8 @@ class JobBenchAdapter:
             print(
                 f"  [jb] judge extractor unavailable for {key}; serving raw text reads", flush=True
             )
-            got = self._raw_extract(Path(run_dir))
-        _EXTRACT_CACHE[key] = got
+            got = self._raw_extract(run_dir)
+        _EXTRACT_CACHE[key] = (marker, got)
         return got
 
     @staticmethod
