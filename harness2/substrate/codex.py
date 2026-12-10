@@ -275,13 +275,13 @@ def parse_items(path: Path) -> list[dict]:
     for ln in raw.splitlines():
         ln = ln.strip()
 
-        if not (ln.startswith('{"type":') or ln.startswith('{"timestamp":')):
+        if not ln.startswith("{"):
             continue
         try:
             ev = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if not isinstance(ev, dict):
+        if not isinstance(ev, dict) or ("type" not in ev and "timestamp" not in ev):
             continue
         item = ev.get("item")
         iid = item.get("id") if isinstance(item, dict) else None
