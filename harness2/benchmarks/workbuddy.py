@@ -640,6 +640,9 @@ def run_batch(
                     _log(f"{label}: TIMEOUT after {timeout_s}s -- stopping the job group")
                     _kill_group(proc, signal.SIGTERM, grace=180)
                     _, errtxt = "", "[timeout: job group killed]"
+                except KeyboardInterrupt:
+                    _kill_group(proc, signal.SIGTERM, grace=5)
+                    raise
                 if proc.returncode not in (0, None):
                     _log(
                         f"{label}: run.sh exit {proc.returncode} "
