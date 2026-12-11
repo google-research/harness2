@@ -280,13 +280,13 @@ def _roll(
     record: bool = True,
 ) -> RunView:
     """Materialise a harness and roll it once. A dead rollout is recorded, never raised."""
-    hdir = None
-    if tree is not None:
-        hdir = harness_tree.write_tree(
-            adapter.substrate.surface(), tree, work_dir / "harnesses" / label
-        )
     run_id = run_id_of(label)
     try:
+        hdir = None
+        if tree is not None:
+            hdir = harness_tree.write_tree(
+                adapter.substrate.surface(), tree, work_dir / "harnesses" / label
+            )
         rd = adapter.execute(task_id, hdir, run_id)
         exists = Path(rd).exists()
         rv = RunView(
