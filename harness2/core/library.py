@@ -93,7 +93,7 @@ class Library:
         for tid in task_ids:
             d = self.entry_dir(tid)
             if d.is_dir():
-                shutil.rmtree(d, ignore_errors=True)
+                shutil.rmtree(d)
                 removed = True
         if removed:
             self.rebuild_index()
