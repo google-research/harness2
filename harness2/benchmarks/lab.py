@@ -20,6 +20,7 @@ Upstream tools run in subprocesses under `config.LAB_PYTHON`.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -979,11 +980,25 @@ class LabAdapter:
             )
 
     def score(self, run_dir: Path, task_id: str) -> dict | None:
-        """LAB's own judge (evaluation.run_eval). Judge failure => None, NEVER 0, and
-        nothing is cached. The ABSOLUTE run dir is passed: run_eval joins its own
+        """LAB's own judge (evaluation.run_eval). Only a completed judge can
+        populate the score cache. The ABSOLUTE run dir is passed: run_eval joins its own
         RESULTS_DIR with it, and an absolute right-hand side wins that join."""
-        p = Path(run_dir) / "scores.json"
-        if not p.is_file():
+        run_dir = Path(run_dir)
+        try:
+            directory_fd = os.open(run_dir, os.O_RDONLY)
+        except OSError:
+            return None
+        try:
+            # The evaluator writes the score before its process has finished.
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            return self._score_locked(run_dir, task_id)
+        finally:
+            os.close(directory_fd)
+
+    def _score_locked(self, run_dir: Path, task_id: str) -> dict | None:
+        p = run_dir / "scores.json"
+        pending = run_dir / ".scores.pending"
+        if pending.exists() or not p.is_file():
             cmd = [
                 str(config.LAB_PYTHON),
                 "-u",
@@ -998,6 +1013,10 @@ class LabAdapter:
             ]
             log = Path(run_dir) / "judge.log"
             try:
+                pending.touch()
+                if p.is_file():
+                    archive = Path(tempfile.mkdtemp(prefix="judge-failed-", dir=run_dir))
+                    p.replace(archive / p.name)
                 with log.open("w", encoding="utf-8") as out:
                     run_detached(
                         cmd,
@@ -1008,6 +1027,7 @@ class LabAdapter:
                         stderr=subprocess.STDOUT,
                         timeout=3600,
                     )
+                pending.unlink()
             except (OSError, subprocess.TimeoutExpired):
                 return None
             except RuntimeError as exc:
