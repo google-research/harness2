@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -32,15 +33,100 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from harness2 import config
+from harness2.benchmarks import lab
 from harness2.benchmarks.lab import LabAdapter
 from harness2.core.judge import judge_one
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/harvey-labs"
 PATCH = ROOT / "third_party/patches/harvey-labs-judge-vertex-anthropic.diff"
+
+
+class LabJudgeRetryTests(unittest.TestCase):
+    def test_retry_does_not_use_a_score_written_by_a_failed_judge(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            evaluation = root / "evaluation"
+            evaluation.mkdir()
+            (evaluation / "run_eval.py").write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "run = Path(sys.argv[sys.argv.index('--run-id') + 1])\n"
+                "attempt = run / 'judge-started'\n"
+                "retry = attempt.exists()\n"
+                "attempt.touch()\n"
+                "score = {'n_passed': int(retry), 'n_criteria': 1, 'all_pass': retry}\n"
+                "(run / 'scores.json').write_text(json.dumps(score))\n"
+                "sys.exit(0 if retry else 7)\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.object(config, "LAB_PYTHON", sys.executable),
+                patch.object(config, "lab_repo", return_value=root),
+                patch.object(lab, "_lab_env", return_value={}),
+            ):
+                adapter = LabAdapter()
+                with self.assertRaisesRegex(RuntimeError, "status 7"):
+                    adapter.score(run_dir, "contracts/task-1")
+                score = adapter.score(run_dir, "contracts/task-1")
+                self.assertEqual(score, {"n_passed": 1, "n_criteria": 1, "all_pass": True})
+                self.assertEqual(adapter.score(run_dir, "contracts/task-1"), score)
+
+    def test_timeout_score_stays_incomplete_if_archiving_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            evaluation = root / "evaluation"
+            evaluation.mkdir()
+            (evaluation / "run_eval.py").write_text(
+                "import fcntl, json, os, sys, time\n"
+                "from pathlib import Path\n"
+                "run = Path(sys.argv[sys.argv.index('--run-id') + 1])\n"
+                "fd = os.open(run, os.O_RDONLY)\n"
+                "try:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                "except BlockingIOError:\n"
+                "    pass\n"
+                "else:\n"
+                "    sys.exit(8)\n"
+                "finally:\n"
+                "    os.close(fd)\n"
+                "first = not (run / 'judge-started').exists()\n"
+                "(run / 'judge-started').touch()\n"
+                "score = {'n_passed': int(not first), 'n_criteria': 1, 'all_pass': not first}\n"
+                "(run / 'scores.json').write_text(json.dumps(score))\n"
+                "if first:\n"
+                "    time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            run_detached = lab.run_detached
+
+            def run_with_short_timeout(cmd, *, timeout, **kwargs):
+                run_detached(cmd, timeout=3, **kwargs)
+
+            with (
+                patch.object(config, "LAB_PYTHON", sys.executable),
+                patch.object(config, "lab_repo", return_value=root),
+                patch.object(lab, "_lab_env", return_value={}),
+                patch.object(lab, "run_detached", side_effect=run_with_short_timeout),
+            ):
+                adapter = LabAdapter()
+                self.assertIsNone(adapter.score(run_dir, "contracts/task-1"))
+                self.assertTrue((run_dir / "scores.json").is_file())
+                with patch.object(
+                    Path, "replace", side_effect=PermissionError("archive unavailable")
+                ):
+                    self.assertIsNone(adapter.score(run_dir, "contracts/task-1"))
+                score = adapter.score(run_dir, "contracts/task-1")
+                self.assertEqual(score, {"n_passed": 1, "n_criteria": 1, "all_pass": True})
+                self.assertEqual(adapter.score(run_dir, "contracts/task-1"), score)
+                self.assertEqual(len(list(run_dir.glob("judge-failed-*/scores.json"))), 1)
 
 
 def load_nodes(path, names, scope):
