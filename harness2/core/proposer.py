@@ -446,7 +446,7 @@ def _opencode_stdout(stdout: str) -> tuple[str, str]:
     texts: list[str] = []
     errors: list[str] = []
     saw_json = False
-    for line in (stdout or "").splitlines():
+    for line in (stdout or "").split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -479,7 +479,7 @@ def _opencode_stdout(stdout: str) -> tuple[str, str]:
 def _opencode_cost(stdout: str) -> float:
     """Sum `part.cost` over the step_finish events of an `opencode run --format json` stream."""
     total = 0.0
-    for line in (stdout or "").splitlines():
+    for line in (stdout or "").split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue

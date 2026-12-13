@@ -272,7 +272,7 @@ def parse_items(path: Path) -> list[dict]:
 
     events: list[dict] = []
     by_id: dict[str, int] = {}
-    for ln in raw.splitlines():
+    for ln in raw.split("\n"):
         ln = ln.strip()
 
         if not (ln.startswith('{"type":') or ln.startswith('{"timestamp":')):

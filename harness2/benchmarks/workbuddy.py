@@ -970,7 +970,7 @@ class WbAdapter:
             raw = self.trajectory_path(run_dir).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return False
-        for ln in reversed(raw.splitlines()):
+        for ln in reversed(raw.split("\n")):
             ln = ln.strip()
             if not ln.startswith("{"):
                 continue

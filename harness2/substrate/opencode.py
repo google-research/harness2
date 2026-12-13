@@ -345,7 +345,7 @@ def render_events(path: Path, *, obs_trunc: int, max_chars: int, args_trunc: int
     except OSError as e:
         return f"(failed to read trajectory: {e})"
     lines: list[str] = []
-    for ln in raw.splitlines():
+    for ln in raw.split("\n"):
         ln = ln.strip()
         if not ln.startswith("{"):
             continue
