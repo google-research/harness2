@@ -481,12 +481,18 @@ def _roll_bases(
     if len(pending) > 1 and callable(execute_many):
         try:
             dirs = list(execute_many(task_id, None, [rid for _lbl, rid in pending]))
-            for i, (label, rid) in enumerate(pending):
-                if i >= len(dirs):
-                    rolled[label] = _dead(
-                        label, rid, dead_dir, "batch adapter returned too few run directories"
-                    )
-                    continue
+        except Exception as exc:
+            return {
+                label: _dead(label, rid, dead_dir, f"{type(exc).__name__}: {exc}")
+                for label, rid in pending
+            }
+        for i, (label, rid) in enumerate(pending):
+            if i >= len(dirs):
+                rolled[label] = _dead(
+                    label, rid, dead_dir, "batch adapter returned too few run directories"
+                )
+                continue
+            try:
                 rd = Path(dirs[i])
                 exists = rd.exists()
                 rolled[label] = RunView(
@@ -497,8 +503,7 @@ def _roll_bases(
                     delivered=exists and adapter.delivered(rd),
                     error="" if exists else "adapter returned a missing run directory",
                 )
-        except Exception as exc:
-            for label, rid in pending:
+            except Exception as exc:
                 rolled[label] = _dead(label, rid, dead_dir, f"{type(exc).__name__}: {exc}")
         return rolled
 
