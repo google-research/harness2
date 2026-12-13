@@ -37,6 +37,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from .. import config
 from ..core import schedule
@@ -173,9 +174,10 @@ def _main(args: argparse.Namespace) -> int:
     )
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    rec = runs_root / "_sweeps" / f"{summary_ns}-{stamp}.json"
+    rec = runs_root / "_sweeps" / f"{summary_ns}-{stamp}-{uuid4().hex}.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
-    rec.write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
+    with rec.open("x", encoding="utf-8") as output:
+        json.dump(rep, output, indent=2, default=str)
 
     done = sum(int(d.get("done", 0)) for d in rep["domains"])
     failed = sum(int(d.get("failed", 0)) for d in rep["domains"])
