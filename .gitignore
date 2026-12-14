@@ -17,3 +17,7 @@ __pycache__/
 !/dependencies/README.md
 !/dependencies/PINNED.md
 !/dependencies/ASSETS.json
+
+# Agent tooling logs & local FTS caches
+.agent-logs/
+.context-mode/
