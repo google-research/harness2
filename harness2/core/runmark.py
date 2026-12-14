@@ -49,17 +49,27 @@ def fingerprint(harness_dir: Path | None) -> str:
     if not root.is_dir():
         return "absent"
     h = hashlib.sha1()
-    for p in sorted(root.rglob("*")):
-        if not p.is_file() or p.name == MARK or _ignored(p):
-            continue
-        h.update(str(p.relative_to(root)).encode())
-        h.update(b"\0")
-        try:
-            h.update(p.read_bytes())
-        except OSError:
-            h.update(b"<unreadable>")
-        h.update(b"\0")
+    _digest_files(h, root, skip_mark=True)
     return h.hexdigest()[:16]
+
+
+def _field(h, data: bytes) -> None:
+    """Hash one length-prefixed field, so no file name or file content can pass for a
+    boundary between two others (contents may hold NUL bytes)."""
+    h.update(len(data).to_bytes(8, "big"))
+    h.update(data)
+
+
+def _digest_files(h, root: Path, *, skip_mark: bool = False) -> None:
+    """Hash every file under `root` in sorted order, by relative path plus bytes."""
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or _ignored(p) or (skip_mark and p.name == MARK):
+            continue
+        _field(h, str(p.relative_to(root)).encode())
+        try:
+            _field(h, b"\1" + p.read_bytes())
+        except OSError:
+            _field(h, b"\0<unreadable>")
 
 
 def inputs_fingerprint(task_prompt: str, files_dir: Path | None) -> str:
@@ -72,21 +82,11 @@ def inputs_fingerprint(task_prompt: str, files_dir: Path | None) -> str:
     need no special case.
     """
     h = hashlib.sha1()
-    h.update(b"prompt\0")
-    h.update(str(task_prompt).encode())
-    h.update(b"\0")
+    _field(h, b"prompt")
+    _field(h, str(task_prompt).encode())
     root = Path(files_dir) if files_dir is not None else None
     if root is not None and root.is_dir():
-        for p in sorted(root.rglob("*")):
-            if not p.is_file() or _ignored(p):
-                continue
-            h.update(str(p.relative_to(root)).encode())
-            h.update(b"\0")
-            try:
-                h.update(p.read_bytes())
-            except OSError:
-                h.update(b"<unreadable>")
-            h.update(b"\0")
+        _digest_files(h, root)
     return h.hexdigest()[:16]
 
 
