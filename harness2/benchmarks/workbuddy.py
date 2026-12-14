@@ -21,7 +21,6 @@ deliverable comes through wb_render.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -31,6 +30,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -562,10 +562,21 @@ orchestrator_override:
     )
 
 
-def _run_dirs(label_dir: Path) -> list[Path]:
-    if not label_dir.is_dir():
+def _run_dirs(root: Path) -> list[Path]:
+    """Harbor runs, excluding the sharded runner's bookkeeping directories."""
+    if not root.is_dir():
         return []
-    return sorted(d for d in label_dir.iterdir() if d.is_dir())
+    return sorted(
+        d for d in root.iterdir() if not d.name.startswith((".", "sharded-launch-")) and d.is_dir()
+    )
+
+
+def _label_runs(label_dir: Path) -> list[Path]:
+    """Resume both legacy runs directly under the label and newer private batches."""
+    runs = _run_dirs(label_dir)
+    for batch in _run_dirs(label_dir / ".batches"):
+        runs.extend(_run_dirs(batch))
+    return runs
 
 
 def _trials_in(run_dirs: list[Path], task_id: str, subset: str) -> list[Path]:
@@ -607,13 +618,15 @@ def run_batch(
                 _log(f"{label}: partial resume, asking for {short} attempt(s) not {k}")
             k = short
 
-        before = set(_run_dirs(label_dir))
-        digest = hashlib.sha1(f"{label}|{subset.name}|{sorted(todo)}".encode()).hexdigest()[:8]
-        slug = f"{EPHEMERAL_PREFIX}{label_sanitize(label)[:40]}-{digest}"
+        # The label lock is process-local. A directory diff under the shared label
+        # can pick up another process's trials before its runner has even returned.
+        batch_id = uuid.uuid4().hex
+        batch_dir = label_dir / ".batches" / batch_id
+        batch_dir.mkdir(parents=True)
+        slug = f"{EPHEMERAL_PREFIX}{label_sanitize(label)[:40]}-{batch_id}"
         yaml_path = config.wb_repo() / "configs" / "jobs" / f"{slug}.yaml"
-        label_dir.mkdir(parents=True, exist_ok=True)
         yaml_path.write_text(
-            _job_yaml(subset, substrate, label, todo, ws, k, label_dir), encoding="utf-8"
+            _job_yaml(subset, substrate, label, todo, ws, k, batch_dir), encoding="utf-8"
         )
 
         timeout_s = timeout_s or int((len(todo) * k / _conc(substrate)) * 3600 * 1.2 + 900)
@@ -647,7 +660,7 @@ def run_batch(
                     )
         finally:
             yaml_path.unlink(missing_ok=True)
-        return sorted(set(_run_dirs(label_dir)) - before)
+        return _run_dirs(batch_dir)
 
 
 def spec_for(subset: str, substrate: str) -> BenchSpec:
@@ -728,7 +741,7 @@ class WbAdapter:
 
     def _trials(self, label: str, task_id: str) -> list[Path]:
         """Every trial of `task_id` under this label, merged across timestamped run dirs."""
-        return _trials_in(_run_dirs(self._label_dir(label)), task_id, self.subset)
+        return _trials_in(_label_runs(self._label_dir(label)), task_id, self.subset)
 
     def _rank(self, trials: list[Path]) -> list[Path]:
         """Newest-first, graded preferred but never filtered out."""
