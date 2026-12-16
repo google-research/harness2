@@ -1,0 +1,28 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "harness2",
+  "description": "Agent skills marketplace for Harness\u00b2, recursive agent harnessing for an open world",
+  "owner": {
+    "name": "google-research",
+    "url": "https://github.com/google-research"
+  },
+  "plugins": [
+    {
+      "name": "harness2",
+      "source": "./plugins/harness2",
+      "description": "Set up Harness\u00b2, install and run the JobBench, LAB and WorkBuddy-Bench benchmarks, and plan recursion experiments, judging and reports.",
+      "category": "development",
+      "keywords": [
+        "harness2",
+        "agent-harness",
+        "harness-optimization",
+        "recursive-improvement",
+        "benchmarks",
+        "jobbench",
+        "lab",
+        "workbuddy-bench",
+        "agent-skills"
+      ]
+    }
+  ]
+}

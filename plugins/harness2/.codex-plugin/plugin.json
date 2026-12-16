@@ -1,0 +1,43 @@
+{
+  "name": "harness2",
+  "version": "1.0.0",
+  "description": "Set up Harness\u00b2, install and run the JobBench, LAB and WorkBuddy-Bench benchmarks, and plan recursion experiments, judging and reports.",
+  "author": {
+    "name": "google-research",
+    "url": "https://github.com/google-research"
+  },
+  "homepage": "https://harness2.github.io",
+  "repository": "https://github.com/google-research/harness2",
+  "license": "Apache-2.0",
+  "keywords": [
+    "harness2",
+    "agent-harness",
+    "harness-optimization",
+    "recursive-improvement",
+    "benchmarks",
+    "jobbench",
+    "lab",
+    "workbuddy-bench",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Harness\u00b2",
+    "shortDescription": "Install, run and evaluate Harness\u00b2 recursive harnessing benchmarks",
+    "longDescription": "Harness\u00b2 is a plug-and-play framework for recursive agent harnessing in an open world. Task-level recursion refines the execution harness through a contrastive Propose\u2013Probe\u2013Compose step, and harnessing-level recursion keeps a persistent improvement harness of adopted harnesses and lessons. This plugin gives agents accurate guidance for the code in this repository: installing with uv and running the credential-free local demo, setting up the JobBench, LAB and WorkBuddy-Bench benchmarks and the optional Codex executor, running refinement, judging and reporting with the harness2 CLIs, and configuring recursion modes, task selection, splits, baselines and output directories. Every command, flag and environment variable in the skills is taken from the repository code and docs.",
+    "developerName": "google-research",
+    "category": "Coding",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://harness2.github.io",
+    "supportURL": "https://github.com/google-research/harness2/issues",
+    "logo": "./.claude-plugin/icon.png",
+    "defaultPrompt": [
+      "Install Harness\u00b2 and run the local demo.",
+      "Set up LAB and run one task with parallel recursion, then judge and report it.",
+      "Compare k=1 and k=3 sequential recursion on JobBench with a separate output directory."
+    ]
+  }
+}
