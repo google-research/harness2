@@ -60,6 +60,7 @@ https://github.com/user-attachments/assets/76b10548-b14b-4c8f-9aa5-a93662df4d56
 - [Experiments](#experiments)
 - [Web access](#web-access)
 - [Results and resume](#results-and-resume)
+- [Agent skills](#agent-skills)
 - [Citation](#citation)
 - [Contributing](#contributing)
 - [License](#license)
@@ -179,6 +180,27 @@ reflection notes, and evaluation results.
 Repeat the same command to resume. Use a new `HARNESS2_RUNS_DIR` when changing
 models or task selection. See [results and resume](docs/EXPERIMENTS.md#results-and-resume)
 for details; each command also supports `--help`.
+
+## Agent skills
+
+This repository includes an agent-agnostic skills marketplace at
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). The
+`harness2` plugin under [`plugins/harness2/`](plugins/harness2/) bundles three
+skills for AI coding agents: `harness2-setup`, `harness2-run-benchmarks`, and
+`harness2-experiments`.
+
+```bash
+# Codex
+codex plugin marketplace add google-research/harness2
+codex plugin add harness2@harness2
+
+# Claude Code
+claude plugin marketplace add google-research/harness2
+claude plugin install harness2@harness2
+```
+
+Other agents can read the skill files directly from
+[`plugins/harness2/skills/`](plugins/harness2/skills/).
 
 ## Citation
 

@@ -1,0 +1,23 @@
+{
+  "name": "harness2",
+  "version": "1.0.0",
+  "description": "Set up Harness\u00b2, install and run the JobBench, LAB and WorkBuddy-Bench benchmarks, and plan recursion experiments, judging and reports.",
+  "author": {
+    "name": "google-research",
+    "url": "https://github.com/google-research"
+  },
+  "homepage": "https://harness2.github.io",
+  "repository": "https://github.com/google-research/harness2",
+  "license": "Apache-2.0",
+  "keywords": [
+    "harness2",
+    "agent-harness",
+    "harness-optimization",
+    "recursive-improvement",
+    "benchmarks",
+    "jobbench",
+    "lab",
+    "workbuddy-bench",
+    "agent-skills"
+  ]
+}
