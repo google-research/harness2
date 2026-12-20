@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -121,11 +122,6 @@ class Library:
             return None
         context.assert_tree_has_no_grader_verdicts(harness)
         context.assert_tree_has_no_grader_verdicts({"EXPERIENCE.md": str(experience) + why})
-        d = self.entry_dir(task_id)
-
-        shutil.rmtree(d / "harness", ignore_errors=True)
-        (d / "harness").mkdir(parents=True, exist_ok=True)
-        harness_tree.write_tree(self.surface, harness, d / "harness", stubs=False)
 
         exp = experience or {}
         lines = [
@@ -147,12 +143,53 @@ class Library:
                 if exp.get(f)
             ]
             lines += [""]
-        (d / "EXPERIENCE.md").write_text("\n".join(lines), encoding="utf-8")
-        self.rebuild_index()
-        return d
+        return self._publish(self.entry_dir(task_id), harness, "\n".join(lines))
+
+    def _publish(self, target: Path, harness: harness_tree.Tree, lesson: str) -> Path:
+        # Context copies the entire domain, including files not listed in INDEX.md.
+        # Prepare both writes outside it, on the same filesystem as the destination.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(dir=self.dir.parent, prefix=".library-"))
+        previous = stage / "previous"
+        published = False
+        try:
+            entry = stage / "entry"
+            harness_tree.write_tree(self.surface, harness, entry / "harness", stubs=False)
+            (entry / "EXPERIENCE.md").write_text(lesson, encoding="utf-8")
+            entries = {name: self.entry_dir(name) for name in self.entries()}
+            entries[target.name] = entry
+            index = stage / "INDEX.md"
+            index.write_text(self._index_text(entries), encoding="utf-8")
+
+            replacing = target.exists()
+            if replacing:
+                target.rename(previous)
+            installed = False
+            try:
+                entry.rename(target)
+                installed = True
+                index.replace(self.index)
+                published = True
+            except BaseException:
+                if installed:
+                    target.rename(entry)
+                if replacing:
+                    previous.rename(target)
+                raise
+        finally:
+            # Keep the backup if restoring the previous entry itself failed.
+            if published or not previous.exists():
+                shutil.rmtree(stage, ignore_errors=True)
+        return target
 
     def rebuild_index(self) -> Path:
         """Regenerate INDEX.md from what is on disk."""
+        entries = {name: self.entry_dir(name) for name in self.entries()}
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.index.write_text(self._index_text(entries), encoding="utf-8")
+        return self.index
+
+    def _index_text(self, entries: dict[str, Path]) -> str:
         rows = [
             f"# Library — {self.domain}",
             "",
@@ -161,11 +198,9 @@ class Library:
             "open the entries that look relevant to the matter in front of you.",
             "",
         ]
-        names = self.entries()
-        if not names:
+        if not entries:
             rows.append("_(empty — this is the first task in this domain)_")
-        for name in names:
-            ed = self.dir / "harnesses" / name
+        for name, ed in sorted(entries.items()):
             cue = _field(ed / "EXPERIENCE.md", "cue")
             tree = harness_tree.read_tree(self.surface, ed / "harness")
             rows += [
@@ -176,9 +211,7 @@ class Library:
             if cue:
                 rows.append(f"- cue:     {cue}")
             rows.append("")
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.index.write_text("\n".join(rows), encoding="utf-8")
-        return self.index
+        return "\n".join(rows)
 
 
 def _inventory(surface: SurfaceSpec, tree: harness_tree.Tree) -> str:
