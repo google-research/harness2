@@ -457,7 +457,8 @@ def _ensure_mode_subagent(text: str) -> str:
 def render_opencode_tree(staged: Path, render_dir: Path, ctx: dict) -> None:
     """Materialise the staged tree into OpenCode-loadable artifacts under render_dir:
     AGENTS.md, .opencode/skills/<n>/, .opencode/agent/<sub>.md, scripts/, plugin/.
-    Skill directories are copied whole, so skills/<n>/scripts/*.py survive."""
+    A skill's helpers are also copied to skills/<n>/scripts/, the workspace-relative path a
+    validated SKILL.md invokes them by."""
     staged, rd = Path(staged), Path(render_dir)
     if rd.exists():
         shutil.rmtree(rd)
@@ -471,7 +472,10 @@ def render_opencode_tree(staged: Path, render_dir: Path, ctx: dict) -> None:
     skills_dir = staged / "skills"
     if skills_dir.is_dir():
         for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
-            shutil.copytree(skill_md.parent, rd / ".opencode" / "skills" / skill_md.parent.name)
+            name = skill_md.parent.name
+            shutil.copytree(skill_md.parent, rd / ".opencode" / "skills" / name)
+            if (skill_md.parent / "scripts").is_dir():
+                shutil.copytree(skill_md.parent / "scripts", rd / "skills" / name / "scripts")
 
     sub_dir = staged / "sub_agents"
     if sub_dir.is_dir():

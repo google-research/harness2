@@ -173,6 +173,8 @@ def _stage(task_dir: Path, render_dir: Path, workspace: Path) -> None:
         shutil.copy(render_dir / "AGENTS.md", workspace / "AGENTS.md")
     if (render_dir / "scripts").is_dir():
         shutil.copytree(render_dir / "scripts", workspace / "scripts")
+    if (render_dir / "skills").is_dir():
+        shutil.copytree(render_dir / "skills", workspace / "skills")
 
 
 def _command(cfg: Settings, workspace: Path, prompt: str, title: str) -> list[str]:
