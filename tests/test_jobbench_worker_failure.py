@@ -118,26 +118,38 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
             },
         )
 
-    def model_result(self, passed=None):
-        content = json.dumps(
+    @staticmethod
+    def verdict(passed, reason="local response fixture"):
+        return json.dumps(
             {
                 "rubric_passed": passed,
                 "criteria_results": [{"passed": passed}],
-                "overall_reasoning": "local response fixture",
+                "overall_reasoning": reason,
             }
         )
-        create = (
-            Mock(side_effect=RuntimeError("offline transport failure"))
-            if passed is None
-            else Mock(
-                return_value=SimpleNamespace(
+
+    @staticmethod
+    def fenced(*objects):
+        return "\n".join(f"```json\n{obj}\n```" for obj in objects)
+
+    def model_result(self, passed=None):
+        return self.scripted_result(None if passed is None else self.verdict(passed))
+
+    def scripted_result(self, *responses):
+        create = Mock(
+            side_effect=[
+                RuntimeError("offline transport failure")
+                if content is None
+                else SimpleNamespace(
                     choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
                 )
-            )
+                for content in responses
+            ]
         )
         self.scope["get_openai_client"] = lambda *args: SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create))
         )
+        self.scope["time"] = Mock(wraps=time, sleep=Mock())
         result, _debug = self.scope["judge_rubric"](
             0,
             self.rubric,
@@ -145,8 +157,9 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
             "fixture-model",
             "local",
             "fixture-token",
-            max_retries=1,
+            max_retries=len(responses),
         )
+        self.assertEqual(create.call_count, len(responses))
         return result
 
     def consume(self, results):
@@ -167,6 +180,48 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
         loaded = _load_rows(cache)
         summary = report.summarise(loaded)[0]
         return scored, summary, details, adapter._run_judge
+
+    def test_conflicting_fences_retry_and_keep_a_real_zero(self):
+        yes, no = self.verdict(True), self.verdict(False)
+        result = self.scripted_result(self.fenced(yes, no), no)
+        scored, summary, details, retry = self.consume([result])
+        self.assertEqual((scored.frac, summary.score), (0, 0))
+        self.assertTrue(details.is_file())
+        retry.assert_not_called()
+
+    def test_conflicting_fences_in_either_order_exhaust_retries_ungraded(self):
+        yes, no = self.verdict(True), self.verdict(False)
+        result = self.scripted_result(self.fenced(no, yes), self.fenced(yes, no))
+        self.assertIn("Conflicting fenced judge verdicts", result["result"]["overall_reasoning"])
+        scored, summary, details, retry = self.consume([result])
+        self.assertFalse(scored.graded)
+        self.assertEqual((summary.n, summary.n_ungraded), (0, 1))
+        self.assertFalse(details.exists())
+        self.assertTrue(details.with_name(details.name + ".judge_failed").is_file())
+        retry.assert_called_once()
+
+    def test_conflicting_criteria_with_same_rubric_verdict_retry(self):
+        self.rubric["criterion"].append("Includes a total")
+
+        def answer(first, second):
+            return json.dumps(
+                {
+                    "rubric_passed": False,
+                    "criteria_results": [{"passed": first}, {"passed": second}],
+                }
+            )
+
+        a, b = answer(True, False), answer(False, True)
+        result = self.scripted_result(self.fenced(a, b), b)
+        self.assertEqual(result["result"]["criteria_passed"], 1)
+        self.assertFalse(result["result"]["criteria_results"][0]["passed"])
+
+    def test_agreeing_fences_allow_different_reasons(self):
+        yes = self.verdict(True)
+        for content in (self.fenced(yes), self.fenced(yes, self.verdict(True, "also passes"))):
+            with self.subTest(content=content):
+                result = self.scripted_result("Assessment\n" + content)
+                self.assertEqual(result["result"]["score"], self.rubric["weight"])
 
     def test_worker_exception_is_ungraded_and_quarantined(self):
         scored, summary, details, retry = self.consume([self.worker_failure()])
