@@ -248,6 +248,7 @@ class TaskResult:
     selections: dict = field(default_factory=dict)
     base: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    base_fingerprint: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -257,6 +258,7 @@ class TaskResult:
             "seed": self.seed,
             "status": self.status,
             "inputs": self.inputs,
+            "base_fingerprint": self.base_fingerprint,
             "base": self.base,
             "modes": self.modes,
             "selections": self.selections,
@@ -322,7 +324,8 @@ def _write_summary(summary_path: Path, res: TaskResult) -> None:
                     and old.get("inputs") is not None
                     and old.get("inputs") != res.inputs
                 )
-                if not inputs_changed:
+                # Never relabel another mode's results with new task inputs or a new base.
+                if not inputs_changed and runmark.base_matches(old, res.base_fingerprint):
                     for key in ("modes", "selections"):
                         prev = _modes_of(old) if key == "modes" else dict(old.get(key) or {})
                         prev.update(merged.get(key) or {})
@@ -347,10 +350,6 @@ def _write_summary(summary_path: Path, res: TaskResult) -> None:
                             merged["errors"].append(e)
                     if merged.get("status") in ("ok", "partial"):
                         merged["status"] = _merged_status(merged)
-                # else: the previous summary answered a different question. Its mode
-                # records and selections were derived from the old inputs and must not
-                # be re-used under the new digest, otherwise a later run would skip
-                # recomputation for results that are already stale.
             tmp = summary_path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(merged, indent=2, default=str))
             os.replace(tmp, summary_path)
@@ -412,6 +411,9 @@ def _resume(
             f"or its source files changed since this summary was written; re-running",
             flush=True,
         )
+        return False
+    if not runmark.base_matches(got, res.base_fingerprint):
+        print(f"  [{task_id}] base harness changed; re-running", flush=True)
         return False
     cached_modes = _modes_of(got)
     cached_sels = got.get("selections") or {}
@@ -661,6 +663,8 @@ def run_task(
     work.mkdir(parents=True, exist_ok=True)
     summary_path = work / "summary.json"
     res.inputs = _task_inputs(adapter, task_id)
+    base_dir = adapter.base_harness()
+    res.base_fingerprint = runmark.fingerprint(base_dir)
 
     if summary_path.is_file() and _resume(
         summary_path, task_id, k, adapter, runs_root, modes, seed, tag, mode_libs, res
@@ -668,7 +672,7 @@ def run_task(
         return res
 
     surface = adapter.substrate.surface()
-    base_tree = harness_tree.read_tree(surface, adapter.base_harness())
+    base_tree = harness_tree.read_tree(surface, base_dir)
 
     labels = [f"base{i}" for i in range(1, k + 1)]
     run_ids = [base_ns.run_id(task_id, label) for label in labels]

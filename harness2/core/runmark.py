@@ -90,12 +90,19 @@ def inputs_fingerprint(task_prompt: str, files_dir: Path | None) -> str:
     return h.hexdigest()[:16]
 
 
+def base_matches(record: dict, base_fingerprint: str | None) -> bool:
+    """Like task inputs, a base digest is compared only when both sides supply it."""
+    recorded = record.get("base_fingerprint")
+    return recorded is None or base_fingerprint is None or recorded == base_fingerprint
+
+
 def mark_complete(
     where: Path,
     *,
     run_id: str,
     harness_dir: Path | None = None,
     inputs: str | None = None,
+    base_fingerprint: str | None = None,
     extra: dict | None = None,
 ) -> Path:
     """Record that `run_id` finished. Call only after the runner returned normally.
@@ -115,6 +122,8 @@ def mark_complete(
     }
     if inputs is not None:
         payload["inputs"] = inputs
+    if base_fingerprint is not None:
+        payload["base_fingerprint"] = base_fingerprint
     tmp = d / f"{MARK}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
     final = d / MARK
@@ -135,6 +144,7 @@ def is_complete(
     harness_dir: Path | None = None,
     match_harness: bool = True,
     inputs: str | None = None,
+    base_fingerprint: str | None = None,
 ) -> bool:
     """Whether the artifacts at `where` may be reused: a current marker naming the same
     harness and the same task inputs, unless either comparison is off.
@@ -150,7 +160,7 @@ def is_complete(
         return False
     if not match_harness:
         return True
-    return m.get("harness") == fingerprint(harness_dir)
+    return base_matches(m, base_fingerprint) and m.get("harness") == fingerprint(harness_dir)
 
 
 def _inputs_match(m: dict, inputs: str | None) -> bool:
@@ -159,7 +169,13 @@ def _inputs_match(m: dict, inputs: str | None) -> bool:
     return recorded is None or inputs is None or recorded == inputs
 
 
-def why_not(where: Path, *, harness_dir: Path | None = None, inputs: str | None = None) -> str:
+def why_not(
+    where: Path,
+    *,
+    harness_dir: Path | None = None,
+    inputs: str | None = None,
+    base_fingerprint: str | None = None,
+) -> str:
     """A sentence for a log line explaining why `where` is or is not reusable."""
     m = read_mark(where)
     if not m:
@@ -171,6 +187,8 @@ def why_not(where: Path, *, harness_dir: Path | None = None, inputs: str | None 
             f"task inputs {m.get('inputs')} != {inputs} -- the task prompt or its source "
             f"files changed since this rollout finished"
         )
+    if not base_matches(m, base_fingerprint):
+        return f"base harness {m['base_fingerprint']} != {base_fingerprint}"
     want, got = fingerprint(harness_dir), m.get("harness")
     if want != got:
         return f"harness fingerprint {got} != {want} -- produced by a different configuration"

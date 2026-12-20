@@ -607,12 +607,15 @@ class LabAdapter:
     ) -> Path:
         out = self._run_dir(run_id)
         inputs = RM.inputs_fingerprint(self.task_prompt(task_id), self.task_files(task_id))
-        reusable = RM.is_complete(out, harness_dir=harness_dir, inputs=inputs)
+        # Keep None for the launcher's native base mode, distinct from a staged tree.
+        base_fingerprint = RM.fingerprint(self.base_harness()) if harness_dir is None else None
+        identity = dict(harness_dir=harness_dir, inputs=inputs, base_fingerprint=base_fingerprint)
+        reusable = RM.is_complete(out, **identity)
         if reusable and self.artifacts_intact(out):
             self._check_tool_gate(out)
             return out
         if out.is_dir() and any(out.iterdir()):
-            reason = RM.why_not(out, harness_dir=harness_dir, inputs=inputs)
+            reason = RM.why_not(out, **identity)
             if reason == "reusable":
                 reason = "output fingerprint missing or changed"
             print(
@@ -637,8 +640,7 @@ class LabAdapter:
         RM.mark_complete(
             out,
             run_id=run_id,
-            harness_dir=harness_dir,
-            inputs=inputs,
+            **identity,
             extra={"output_fingerprint": self._output_fingerprint(out)},
         )
         return out

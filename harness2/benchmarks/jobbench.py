@@ -727,12 +727,15 @@ class JobBenchAdapter:
         out = self._out_dir(task_id, label)
         mark = self._traj_dir(task_id, label)
         inputs = RM.inputs_fingerprint(self.task_prompt(task_id), self.task_files(task_id))
-        reusable = RM.is_complete(mark, harness_dir=harness_dir, inputs=inputs)
+        src = Path(harness_dir) if harness_dir is not None else self.base_harness()
+        base_fingerprint = RM.fingerprint(src) if harness_dir is None else None
+        identity = dict(harness_dir=harness_dir, inputs=inputs, base_fingerprint=base_fingerprint)
+        reusable = RM.is_complete(mark, **identity)
         if reusable and self.artifacts_intact(out):
             out.mkdir(parents=True, exist_ok=True)
             return out
         if out.is_dir() or mark.is_dir():
-            reason = RM.why_not(mark, harness_dir=harness_dir, inputs=inputs)
+            reason = RM.why_not(mark, **identity)
             if reason == "reusable":
                 reason = "output fingerprint missing or changed"
             print(
@@ -748,7 +751,6 @@ class JobBenchAdapter:
         if own.parent.is_dir():
             shutil.rmtree(own.parent)
         self._ensure_store_task(task_id)
-        src = Path(harness_dir) if harness_dir is not None else self.base_harness()
         install = self.substrate.materialise(src, self.spec, {})
         try:
             dirs = self.substrate.execute(task_id, install, [run_id], int(timeout or self.timeout))
@@ -758,8 +760,7 @@ class JobBenchAdapter:
         RM.mark_complete(
             mark,
             run_id=run_id,
-            harness_dir=harness_dir,
-            inputs=inputs,
+            **identity,
             extra={"output_fingerprint": self._output_fingerprint(out)},
         )
         return dirs[0]
