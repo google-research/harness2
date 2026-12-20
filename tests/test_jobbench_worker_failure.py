@@ -118,26 +118,34 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
             },
         )
 
-    def model_result(self, passed=None):
-        content = json.dumps(
+    @staticmethod
+    def verdict(passed, reason="local response fixture"):
+        return json.dumps(
             {
                 "rubric_passed": passed,
                 "criteria_results": [{"passed": passed}],
-                "overall_reasoning": "local response fixture",
+                "overall_reasoning": reason,
             }
         )
-        create = (
-            Mock(side_effect=RuntimeError("offline transport failure"))
-            if passed is None
-            else Mock(
-                return_value=SimpleNamespace(
+
+    def model_result(self, passed=None):
+        return self.scripted_result(None if passed is None else self.verdict(passed))
+
+    def scripted_result(self, *responses):
+        create = Mock(
+            side_effect=[
+                RuntimeError("offline transport failure")
+                if content is None
+                else SimpleNamespace(
                     choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
                 )
-            )
+                for content in responses
+            ]
         )
         self.scope["get_openai_client"] = lambda *args: SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create))
         )
+        self.scope["time"] = Mock(wraps=time, sleep=Mock())
         result, _debug = self.scope["judge_rubric"](
             0,
             self.rubric,
@@ -145,8 +153,9 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
             "fixture-model",
             "local",
             "fixture-token",
-            max_retries=1,
+            max_retries=len(responses),
         )
+        self.assertEqual(create.call_count, len(responses))
         return result
 
     def consume(self, results):
@@ -167,6 +176,53 @@ class JobbenchWorkerFailureTests(unittest.TestCase):
         loaded = _load_rows(cache)
         summary = report.summarise(loaded)[0]
         return scored, summary, details, adapter._run_judge
+
+    def test_quoted_false_retries_and_preserves_a_real_zero(self):
+        result = self.scripted_result(self.verdict("false"), self.verdict(False))
+        scored, summary, details, retry = self.consume([result])
+        self.assertEqual((scored.frac, summary.score, summary.n), (0, 0, 1))
+        self.assertFalse(scored.all_pass)
+        self.assertTrue(details.is_file())
+        retry.assert_not_called()
+
+    def test_non_boolean_verdicts_exhaust_retries_ungraded(self):
+        invalid = self.verdict("false")
+        result = self.scripted_result(invalid, invalid)
+        scored, summary, details, retry = self.consume([result])
+        self.assertFalse(scored.graded)
+        self.assertEqual((summary.n, summary.n_ungraded), (0, 1))
+        self.assertFalse(details.exists())
+        self.assertTrue(details.with_name(details.name + ".judge_failed").is_file())
+        retry.assert_called_once()
+
+    def test_each_verdict_requires_a_json_boolean(self):
+        for field in ("rubric_passed", "passed"):
+            for value in ("false", "true", 0, 1, None):
+                with self.subTest(field=field, value=value):
+                    obj = json.loads(self.verdict(False))
+                    target = obj if field == "rubric_passed" else obj["criteria_results"][0]
+                    target[field] = value
+                    result = self.scripted_result(json.dumps(obj), self.verdict(True))
+                    self.assertEqual(result["result"]["score"], self.rubric["weight"])
+                    self.assertEqual(result["result"]["criteria_passed"], 1)
+
+    def test_missing_verdict_is_not_a_negative_vote(self):
+        for content in (
+            '{"criteria_results":[{"passed":false}]}',
+            '{"rubric_passed":true,"criteria_results":[{}]}',
+        ):
+            with self.subTest(content=content):
+                result = self.scripted_result(content, self.verdict(False))
+                self.assertEqual(result["result"]["score"], 0)
+
+    def test_later_criterion_also_requires_a_boolean(self):
+        self.rubric["criterion"].append("Includes a total")
+        obj = json.loads(self.verdict(True))
+        obj["criteria_results"].append({"passed": "false"})
+        invalid = json.dumps(obj)
+        obj["criteria_results"][1]["passed"] = True
+        result = self.scripted_result(invalid, json.dumps(obj))
+        self.assertEqual(result["result"]["criteria_passed"], 2)
 
     def test_worker_exception_is_ungraded_and_quarantined(self):
         scored, summary, details, retry = self.consume([self.worker_failure()])

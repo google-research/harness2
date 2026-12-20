@@ -1,5 +1,5 @@
 diff --git a/eval/judge.py b/eval/judge.py
-index 8412969..1c83bb5 100755
+index 8412969..1bb8432 100755
 --- a/eval/judge.py
 +++ b/eval/judge.py
 @@ -531,6 +531,15 @@ IMPORTANT:
@@ -18,7 +18,7 @@ index 8412969..1c83bb5 100755
      for attempt in range(max_retries):
          try:
              client = get_openai_client(api_base, api_key)
-@@ -543,11 +552,20 @@ IMPORTANT:
+@@ -543,25 +552,40 @@ IMPORTANT:
                      },
                      {"role": "user", "content": user_content},
                  ],
@@ -39,5 +39,27 @@ index 8412969..1c83bb5 100755
 +                raise ValueError(f"Judge returned empty content (finish_reason={finish})")
 +            raw_response = content.strip()
              parsed, parse_status = parse_judge_json(raw_response)
- 
+
              model_criteria = parsed.get("criteria_results", [])
+-            rubric_passed = bool(parsed.get("rubric_passed", False))
++            # A non-empty string such as "false" would otherwise earn full credit.
++            rubric_passed = parsed.get("rubric_passed")
++            if not isinstance(rubric_passed, bool):
++                raise ValueError("rubric_passed must be a JSON boolean")
+             overall_reasoning = parsed.get("overall_reasoning", "")
+
+             enriched = []
+             for idx, criterion in enumerate(criteria):
+                 item = model_criteria[idx] if idx < len(model_criteria) else {}
++                passed = item.get("passed")
++                if not isinstance(passed, bool):
++                    raise ValueError(f"criteria_results[{idx}].passed must be a JSON boolean")
+                 enriched.append(
+                     {
+                         "index": idx,
+                         "criterion": criterion,
+-                        "passed": bool(item.get("passed", False)),
++                        "passed": passed,
+                         "reasoning": item.get("reasoning", ""),
+                         "evidence": item.get("evidence", ""),
+                     }
