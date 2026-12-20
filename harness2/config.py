@@ -36,8 +36,9 @@ class ConfigError(RuntimeError):
 def load_dotenv(path: Path = ROOT / ".env") -> None:
     """Load KEY=VALUE lines from `path` into os.environ with setdefault (the shell wins).
 
-    Accepts blank lines, `#` comments, an optional `export ` prefix, and single- or
-    double-quoted values. A missing or unreadable file is not an error.
+    Accepts blank lines, `#` comments (including after a quoted value), an optional
+    `export ` prefix, and single- or double-quoted values. A missing or unreadable
+    file is not an error.
     """
     try:
         text = Path(path).read_text(encoding="utf-8")
@@ -54,9 +55,15 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
         if not key or not all(c.isalnum() or c == "_" for c in key):
             continue
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        elif " #" in value:
+        quoted = False
+        if value[:1] in ("'", '"'):
+            closing = value.find(value[0], 1)
+            if closing != -1:
+                rest = value[closing + 1 :].strip()
+                if not rest or rest.startswith("#"):
+                    value = value[1:closing]
+                    quoted = True
+        if not quoted and " #" in value:
             value = value.split(" #", 1)[0].rstrip()
         os.environ.setdefault(key, value)
 
