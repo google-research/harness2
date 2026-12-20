@@ -21,6 +21,7 @@ excluded from the denominator.
 from __future__ import annotations
 
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,9 +30,18 @@ from typing import Sequence
 from .spec import BenchmarkAdapter
 
 
-def has_grade(n_passed: int | None, n_criteria: int | None) -> bool:
-    """A score needs a numerator and a positive denominator; zero passes is valid."""
-    return n_passed is not None and n_criteria is not None and n_criteria > 0
+def _is_finite_real(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def has_grade(n_passed: int | float | None, n_criteria: int | float | None) -> bool:
+    """A score needs finite numbers with n_criteria > 0 and 0 <= n_passed <= n_criteria."""
+    return (
+        _is_finite_real(n_passed)
+        and _is_finite_real(n_criteria)
+        and n_criteria > 0
+        and 0 <= n_passed <= n_criteria
+    )
 
 
 @dataclass
