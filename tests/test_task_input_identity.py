@@ -28,8 +28,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness2 import config
+from harness2.benchmarks.jobbench import JobBenchAdapter
 from harness2.benchmarks.lab import LabAdapter
 from harness2.core import runmark, schedule
+from harness2.demo import DemoAdapter, DemoProposer
 
 
 class _FakeAdapter:
@@ -220,6 +222,91 @@ class SummaryInputTests(unittest.TestCase):
         self.assertNotIn("seq", merged["selections"])
 
 
+class BaseHarnessTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+        self.adapter = DemoAdapter(self.root)
+        self.proposer = DemoProposer(self.adapter.spec.channels["proposer"])
+        self.runs = self.adapter.spec.runs_root
+        self.summary = self.runs / "demo-oc-agg1/ledger-1/summary.json"
+
+    def run_modes(self, *modes):
+        return schedule.run_task(
+            "ledger-1",
+            1,
+            adapter=self.adapter,
+            prop=self.proposer,
+            runs_root=self.runs,
+            modes=modes,
+        )
+
+    def test_changed_base_refreshes_reference_and_drops_other_mode(self):
+        first = self.run_modes("agg", "seq")
+        self.assertEqual(first.status, "ok")
+        answer = Path(first.base[0]["run_dir"]) / "answer.txt"
+        self.assertEqual(answer.read_text().strip(), "Total: 105.25")
+        self.assertFalse(first.selections["agg"]["chosen_tree_is_base"])
+        count = self.adapter.execution_count
+        (self.adapter.base_harness() / ".DS_Store").write_text("ignored")
+        self.assertEqual(self.run_modes("agg").status, "skipped")
+        self.assertEqual(self.adapter.execution_count, count)
+
+        script = self.adapter.base_harness() / "scripts/summarize.py"
+        script.write_text(script.read_text().replace(" if amount > 0", ""))
+        updated = self.run_modes("agg")
+        self.assertEqual(updated.status, "ok")
+        self.assertEqual(answer.read_text().strip(), "Total: 85.15")
+        self.assertTrue(updated.selections["agg"]["chosen_tree_is_base"])
+        summary = json.loads(self.summary.read_text())
+        self.assertEqual(set(summary["modes"]), {"agg"})
+        self.assertEqual(set(summary["selections"]), {"agg"})
+        self.assertEqual(self.run_modes("agg").status, "skipped")
+        self.assertEqual(self.run_modes("seq").status, "ok")
+        self.assertEqual(self.run_modes("agg", "seq").status, "skipped")
+
+    def test_legacy_summary_does_not_force_a_paid_rerun(self):
+        self.assertEqual(self.run_modes("agg").status, "ok")
+        record = json.loads(self.summary.read_text())
+        record.pop("base_fingerprint", None)
+        self.summary.write_text(json.dumps(record))
+        self.assertEqual(self.run_modes("agg").status, "skipped")
+
+    def test_jobbench_uses_the_base_it_stages(self):
+        adapter = JobBenchAdapter(store_root=self.root / "store")
+        task = "accounting/task1"
+        run_id = "jb-oc-agg1/accounting/task1/base1"
+        inputs = self.root / "task_folder"
+        inputs.mkdir()
+        (inputs / "TASK_INSTRUCTIONS.txt").write_text("Follow the system prompt.")
+        base = self.root / "jb-base"
+        base.mkdir()
+        prompt = base / "systemprompt.md"
+
+        def execute(task_id, install, run_ids, timeout):
+            out = adapter._out_dir(task_id, run_ids[0].replace("/", "__"))
+            out.mkdir(parents=True)
+            (out / "answer.txt").write_text((install.staging_dir / prompt.name).read_text())
+            return [out]
+
+        with (
+            patch.object(adapter, "_dataset_task", return_value=self.root),
+            patch.object(adapter, "base_harness", return_value=base),
+            patch.object(adapter.substrate, "execute", side_effect=execute) as runner,
+        ):
+            for body, calls in (("A", 1), ("A", 1), ("B", 2), ("B", 2)):
+                prompt.write_text(body)
+                out = adapter.execute(task, None, run_id)
+                self.assertEqual((out / "answer.txt").read_text(), body)
+                self.assertEqual(runner.call_count, calls)
+
+            # Identical bytes do not turn an explicitly staged run into a reference.
+            adapter.execute(task, base, run_id)
+            self.assertEqual(runner.call_count, 3)
+
+
 class RolloutReuseTests(unittest.TestCase):
     """The reported symptom, end to end through `LabAdapter.execute`.
 
@@ -263,6 +350,32 @@ class RolloutReuseTests(unittest.TestCase):
 
     def _answer(self, run_dir):
         return (Path(run_dir) / "output" / "answer.txt").read_text()
+
+    def test_legacy_base_marker_still_reuses_the_rollout(self):
+        adapter = self._adapter()
+        with patch.object(
+            adapter.substrate, "execute", side_effect=self._runner(adapter)
+        ) as runner:
+            out = adapter.execute(self.task_id, None, self.run_id)
+            marker = out / runmark.MARK
+            data = json.loads(marker.read_text())
+            data.pop("base_fingerprint", None)
+            marker.write_text(json.dumps(data))
+            adapter.execute(self.task_id, None, self.run_id)
+            self.assertEqual(runner.call_count, 1)
+
+    def test_lab_changed_base_reexecutes_without_staging(self):
+        adapter = self._adapter()
+        base = adapter.base_harness()
+        with patch.object(
+            adapter.substrate, "execute", side_effect=self._runner(adapter)
+        ) as runner:
+            adapter.execute(self.task_id, None, self.run_id)
+            (base / "AGENTS.md").write_text("Updated base instructions.")
+            adapter.execute(self.task_id, None, self.run_id)
+            self.assertEqual(runner.call_count, 2)
+            self.assertEqual(runner.call_args.args[1].extras["harness"], "base")
+            self.assertTrue(base.is_dir())
 
     def test_unchanged_inputs_reuse_the_rollout(self):
         adapter = self._adapter()
