@@ -25,8 +25,10 @@ summary. Roots are scoped per run and mode, so each sweep starts every domain em
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -34,6 +36,57 @@ from typing import Sequence
 from . import context
 from . import tree as harness_tree
 from .tree import SurfaceSpec
+
+
+def _safe_name(value: str, *, kind: str) -> str:
+    """Reject empty, traversal, separator, or NUL-bearing directory names."""
+    if (
+        not value
+        or not value.strip()
+        or value in (".", "..")
+        or "/" in value
+        or "\\" in value
+        or "\x00" in value
+    ):
+        raise ValueError(f"invalid library {kind} {value!r}")
+    return value
+
+
+def _safe_slug(task_id: str) -> str:
+    """Validate that `slug(task_id)` stays a single child directory under `harnesses/`."""
+    return _safe_name(slug(task_id), kind="task_id")
+
+
+def _render_experience(
+    task_id: str,
+    harness: harness_tree.Tree,
+    surface: SurfaceSpec,
+    *,
+    why: str,
+    label: str,
+    run_id: str,
+    experience: dict,
+) -> str:
+    lines = [
+        f"# {task_id}",
+        "",
+        f"- adopted: `{label}`" + (f"  (run `{run_id}`)" if run_id else ""),
+        f"- components: {_inventory(surface, harness)}",
+        "",
+    ]
+    if why.strip():
+        lines += ["## Why this was chosen", why.strip(), ""]
+    if experience.get("edits"):
+        lines += ["## What each edit did", str(experience["edits"]).strip(), ""]
+    if experience.get("lesson"):
+        lines += ["## Transferable lesson"]
+        lines += [
+            f"- **{f}**: {str(experience[f]).strip()}"
+            for f in ("cue", "lesson", "evidence", "confidence")
+            if experience.get(f)
+        ]
+        lines += [""]
+    return "\n".join(lines)
 
 
 def slug(task_id: str) -> str:
@@ -64,14 +117,29 @@ class Library:
 
     @property
     def dir(self) -> Path:
-        return Path(self.root) / domain_dir(self.domain)
+        root = Path(self.root).resolve()
+        name = _safe_name(domain_dir(self.domain), kind="domain")
+        raw = root / name
+        if raw.is_symlink():
+            raise ValueError(f"domain must not be a symlink: {self.domain!r}")
+        candidate = raw.resolve()
+        if candidate.parent != root:
+            raise ValueError(f"domain escapes library root: {self.domain!r}")
+        return candidate
 
     @property
     def index(self) -> Path:
         return self.dir / "INDEX.md"
 
     def entry_dir(self, task_id: str) -> Path:
-        return self.dir / "harnesses" / slug(task_id)
+        harnesses = (self.dir / "harnesses").resolve()
+        raw = harnesses / _safe_slug(task_id)
+        if raw.is_symlink():
+            raise ValueError(f"task_id must not be a symlink: {task_id!r}")
+        candidate = raw.resolve()
+        if candidate.parent != harnesses:
+            raise ValueError(f"task_id escapes library harnesses directory: {task_id!r}")
+        return candidate
 
     def exists(self) -> bool:
         return self.index.is_file()
@@ -89,9 +157,9 @@ class Library:
 
     def forget(self, task_ids: Sequence[str]) -> None:
         """Drop the entries for these tasks and rebuild INDEX.md; unknown tasks are ignored."""
+        paths = [self.entry_dir(tid) for tid in task_ids]
         removed = False
-        for tid in task_ids:
-            d = self.entry_dir(tid)
+        for d in paths:
             if d.is_dir():
                 shutil.rmtree(d, ignore_errors=True)
                 removed = True
@@ -119,35 +187,40 @@ class Library:
         """
         if not has_experience(experience):
             return None
-        context.assert_tree_has_no_grader_verdicts(harness)
-        context.assert_tree_has_no_grader_verdicts({"EXPERIENCE.md": str(experience) + why})
         d = self.entry_dir(task_id)
-
-        shutil.rmtree(d / "harness", ignore_errors=True)
-        (d / "harness").mkdir(parents=True, exist_ok=True)
-        harness_tree.write_tree(self.surface, harness, d / "harness", stubs=False)
-
         exp = experience or {}
-        lines = [
-            f"# {task_id}",
-            "",
-            f"- adopted: `{label}`" + (f"  (run `{run_id}`)" if run_id else ""),
-            f"- components: {_inventory(self.surface, harness)}",
-            "",
-        ]
-        if why.strip():
-            lines += ["## Why this was chosen", why.strip(), ""]
-        if exp.get("edits"):
-            lines += ["## What each edit did", str(exp["edits"]).strip(), ""]
-        if exp.get("lesson"):
-            lines += ["## Transferable lesson"]
-            lines += [
-                f"- **{f}**: {str(exp[f]).strip()}"
-                for f in ("cue", "lesson", "evidence", "confidence")
-                if exp.get(f)
-            ]
-            lines += [""]
-        (d / "EXPERIENCE.md").write_text("\n".join(lines), encoding="utf-8")
+        rendered = _render_experience(
+            task_id,
+            harness,
+            self.surface,
+            why=why,
+            label=label,
+            run_id=run_id,
+            experience=exp,
+        )
+        context.assert_tree_has_no_grader_verdicts(harness)
+        context.assert_tree_has_no_grader_verdicts({"EXPERIENCE.md": rendered})
+
+        # Stage outside `harnesses/` on the same filesystem so `entries()` never sees
+        # temporary directories and a failed write cannot damage an existing entry.
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".staging-", dir=self.dir) as tmp:
+            staged = Path(tmp) / "entry"
+            (staged / "harness").mkdir(parents=True, exist_ok=True)
+            harness_tree.write_tree(self.surface, harness, staged / "harness", stubs=False)
+            (staged / "EXPERIENCE.md").write_text(rendered, encoding="utf-8")
+
+            d.parent.mkdir(parents=True, exist_ok=True)
+            backup = Path(tmp) / "backup"
+            had_existing = d.exists()
+            if had_existing:
+                os.replace(d, backup)
+            try:
+                os.replace(staged, d)
+            except BaseException:
+                if had_existing and backup.exists():
+                    os.replace(backup, d)
+                raise
         self.rebuild_index()
         return d
 
