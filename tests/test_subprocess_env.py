@@ -297,5 +297,39 @@ class SubprocessEnvTests(unittest.TestCase):
                         self.assertEqual(set(host) & set(env_map), kept)
 
 
+class OpencodeRunnerScrubTests(unittest.TestCase):
+    """The standalone jobbench OpenCode runner scrubs like the in-package launchers."""
+
+    def test_runner_secret_lists_match_config(self):
+        from harness2.benchmarks import jb_opencode_runner as runner
+
+        self.assertEqual(runner._SCRUB_ENV, config.SCRUB_ENV)
+        self.assertEqual(runner._PROVIDER_KEYS, config._PROVIDER_KEYS)
+
+    def test_runner_scrubbed_env_drops_secrets_keeps_provider_keys(self):
+        from harness2.benchmarks import jb_opencode_runner as runner
+
+        host = {
+            "HARNESS2_JUDGE_API_KEY": "secret-judge",
+            "HARNESS2_BRIDGE_KEY": "secret-bridge",
+            "OPENAI_API_KEY": "sk-openai",
+            "ANTHROPIC_API_KEY": "sk-ant",
+            "ANTHROPIC_BASE_URL": "https://proxy.example/v1",
+            "GITHUB_TOKEN": "ghp_secret",
+            "AWS_SECRET_ACCESS_KEY": "aws_secret",
+            "PATH": "/usr/bin:/bin",
+        }
+        with patch.dict("os.environ", host):
+            cases = {
+                "openai/gpt-test": {"OPENAI_API_KEY"},
+                "anthropic/claude-test": {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
+                "google-vertex/gemini-test": set(),
+            }
+            for model, kept in cases.items():
+                with self.subTest(model=model):
+                    env_map = runner._scrubbed_env(model)
+                    self.assertEqual(set(host) & set(env_map), kept | {"PATH"})
+
+
 if __name__ == "__main__":
     unittest.main()
