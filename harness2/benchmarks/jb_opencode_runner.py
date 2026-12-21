@@ -32,6 +32,58 @@ TEMP_BASE = Path("/tmp/hevo_ws")
 TRAJ_DIR_NAME = "model_traj"
 EVENT_PREFIX = '{"type":'
 
+# Runner and host secrets kept out of the OpenCode agent's environment; it executes
+# model-authored shell with network access. Kept local (not imported from
+# harness2.config) so the runner still works as a standalone script in rendered
+# benchmark environments; tests/test_subprocess_env.py asserts this stays in sync
+# with config.SCRUB_ENV and config._PROVIDER_KEYS.
+_SCRUB_ENV = frozenset(
+    {
+        "HARNESS2_JUDGE_API_KEY",
+        "HARNESS2_BRIDGE_KEY",
+        "HARNESS2_CODEX_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_BEDROCK_BASE_URL",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "SLACK_BOT_TOKEN",
+        "SLACK_WEBHOOK_URL",
+        "JIRA_API_TOKEN",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+    }
+)
+
+# The credentials an OpenCode `provider/model` reads for itself; models.dev `env`.
+_PROVIDER_KEYS = {
+    "openai": ("OPENAI_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+    "google": ("GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"),
+    "amazon-bedrock": (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+    ),
+}
+
+
+def _scrubbed_env(model_id: str) -> dict[str, str]:
+    """The host environment minus runner and host secrets, keeping the credentials
+    `model_id`'s provider reads (mirrors harness2.config.scrub_env + provider_keys)."""
+    keep = _PROVIDER_KEYS.get(model_id.split("/", 1)[0], ())
+    return {k: v for k, v in os.environ.items() if k not in _SCRUB_ENV or k in keep}
+
+
 PROMPT = """=== TASK FOLDER ===
 {task_folder}
 
@@ -224,7 +276,7 @@ def _attempt(
             _command(cfg, workspace, prompt, title),
             cwd=cfg.opencode_dir,
             env={
-                **os.environ,
+                **_scrubbed_env(cfg.model_id),
                 **_isolation_env(workspace, os.environ.get("PATH", os.defpath)),
                 "OPENCODE_PERMISSION": _permission(workspace),
             },
