@@ -1,3 +1,42 @@
+# Environment
+.env
+.env.local
+opencode-models.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.venv/
+dist/
+build/
+
+# Harness2 runtime outputs
+runs/
+runs_*/
+dependencies/
+
+# Large files
+*.mp4
+*.mov
+*.avi
+*.jsonl
+*.xlsx
+*.zip
+*.tar.gz
+*.bin
+*.parquet
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
 # Local model settings and credentials; .env.example is not matched.
 .env
 
