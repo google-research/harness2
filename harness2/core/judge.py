@@ -31,7 +31,12 @@ from .spec import BenchmarkAdapter
 
 
 def _is_finite_real(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def has_grade(n_passed: int | float | None, n_criteria: int | float | None) -> bool:

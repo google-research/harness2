@@ -15,8 +15,12 @@
 
 """Regression tests for numeric and range validation in core.judge.has_grade."""
 
+import json
 import math
+import sys
 import unittest
+from decimal import Decimal
+from fractions import Fraction
 
 from harness2.core import judge as J
 from harness2.core import report as R
@@ -90,6 +94,72 @@ class JudgeGradeBoundsTests(unittest.TestCase):
         over_row = J.Scored("t3", "agg", 1, "agg1", "r3", False, n_passed=5, n_criteria=2)
         bool_row = J.Scored("t4", "agg", 1, "agg1", "r4", False, n_passed=True, n_criteria=True)
         [summary] = R.summarise([valid, nan_row, over_row, bool_row])
+        self.assertEqual(summary.n, 1)
+        self.assertEqual(summary.n_ungraded, 3)
+        self.assertEqual(summary.score, 50.0)
+
+    def test_float_overflow_integers_and_exotic_numeric_types_are_ungraded(self):
+        cases = [
+            ("overflow-passed-10e400", 10**400, 1),
+            ("overflow-passed-neg-10e400", -(10**400), 1),
+            ("overflow-passed-2e1024", 2**1024, 1),
+            ("overflow-passed-neg-2e1024", -(2**1024), 1),
+            ("overflow-criteria-10e400", 1, 10**400),
+            ("overflow-both-equal", 10**400, 10**400),
+            ("overflow-both-in-range", 10**400, 10**401),
+            ("complex-passed", complex(1, 0), 2),
+            ("decimal-passed", Decimal("1"), 2),
+            ("fraction-passed", Fraction(1, 2), 1),
+        ]
+        for name, passed, total in cases:
+            with self.subTest(case=name):
+                self.assertFalse(J.has_grade(passed, total))
+                scored = J.Scored(
+                    task_id="t1",
+                    mode="agg",
+                    k=1,
+                    label="agg1",
+                    run_id="r1",
+                    chosen_is_base=False,
+                    n_passed=passed,
+                    n_criteria=total,
+                )
+                self.assertFalse(scored.graded)
+                self.assertIsNone(scored.frac)
+
+        payload = json.loads(json.dumps({"n_passed": 10**400, "n_criteria": 1}))
+        self.assertFalse(J.has_grade(**payload))
+
+    def test_representable_large_integers_and_subnormals_are_accepted(self):
+        max_float_int = int(sys.float_info.max)
+        cases = [
+            ("max-float-int", max_float_int, max_float_int, 1.0),
+            ("large-int-10e300", 10**300, 2 * 10**300, 0.5),
+            ("mixed-large-int-float", 10**18, float(10**18), 1.0),
+            ("positive-subnormal", sys.float_info.min / 2, sys.float_info.min, 0.5),
+        ]
+        for name, passed, total, expected in cases:
+            with self.subTest(case=name):
+                self.assertTrue(J.has_grade(passed, total))
+                scored = J.Scored(
+                    task_id="t1",
+                    mode="agg",
+                    k=1,
+                    label="agg1",
+                    run_id="r1",
+                    chosen_is_base=False,
+                    n_passed=passed,
+                    n_criteria=total,
+                )
+                self.assertTrue(scored.graded)
+                self.assertAlmostEqual(scored.frac, expected)
+
+    def test_report_excludes_overflow_integer_rows_without_raising(self):
+        valid = J.Scored("t1", "agg", 1, "agg1", "r1", False, n_passed=1, n_criteria=2)
+        huge_pos = J.Scored("t2", "agg", 1, "agg1", "r2", False, n_passed=10**400, n_criteria=1)
+        huge_neg = J.Scored("t3", "agg", 1, "agg1", "r3", False, n_passed=-(10**400), n_criteria=1)
+        huge_den = J.Scored("t4", "agg", 1, "agg1", "r4", False, n_passed=1, n_criteria=10**400)
+        [summary] = R.summarise([valid, huge_pos, huge_neg, huge_den])
         self.assertEqual(summary.n, 1)
         self.assertEqual(summary.n_ungraded, 3)
         self.assertEqual(summary.score, 50.0)
