@@ -429,7 +429,7 @@ def _json_or_none(p: Path) -> dict | None:
     """Parse `p` as a JSON object; None when it is missing, torn, or not an object."""
     try:
         got = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return got if isinstance(got, dict) else None
 
