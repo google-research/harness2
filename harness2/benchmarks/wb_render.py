@@ -104,9 +104,23 @@ _PROVENANCE_HEAD_CHARS = 4000
 
 _VERDICT_ANY = (
     "deterministic checks:",
+    "deterministic_eval_summary",
+    "deterministic_eval_result",
+    "judge_scope_and_deterministic_status",
+    "judge findings on the rendered result",
     "pass_rate",
     "passed_count",
     "failed_checks",
+    "test_pass_rate",
+)
+
+_VERDICT_NAME_MARKERS = (
+    "deterministic_eval_summary",
+    "deterministic_eval_result",
+    "judge_scope_and_deterministic_status",
+    "judge findings on the rendered result",
+    "passed_count",
+    "pass_rate",
     "test_pass_rate",
 )
 
@@ -118,10 +132,14 @@ def _is_verifier_authored(name: str, text: str | None, subset: str = "office") -
     runs only on the verifier-populated subsets (office, sec)."""
     if subset in ("code", "web"):
         return None
-    low_name = name.lower()
-    for pre in _PROVENANCE_NAME_PREFIXES:
-        if low_name.startswith(pre):
-            return f"filename begins with {pre!r}, the verifier's evidence naming convention"
+    norm_path = str(name).replace("\\", "/").lower()
+    for seg in (s for s in norm_path.split("/") if s):
+        for pre in _PROVENANCE_NAME_PREFIXES:
+            if seg.startswith(pre):
+                return f"filename begins with {pre!r}, the verifier's evidence naming convention"
+    for marker in _VERDICT_NAME_MARKERS:
+        if marker in norm_path:
+            return f"filename contains a grader verdict marker ({marker!r})"
     if text is None:
         return None
     head = text[:_PROVENANCE_HEAD_CHARS].lower()
@@ -355,7 +373,7 @@ def render_report(trial_dir: Path | str, subset: str) -> tuple[dict[str, str], l
     out: dict[str, str] = {}
     withheld: list[str] = []
     for name, _size, body, scanned in entries:
-        reason = _is_verifier_authored(Path(name).name, body if scanned else None, subset)
+        reason = _is_verifier_authored(name, body if scanned else None, subset)
         if reason:
             withheld.append(f"{name}: {reason}")
             continue
@@ -369,7 +387,7 @@ def flat_text(trial_dir: Path | str, subset: str) -> str:
     entries = [
         e
         for e in _entries(trial, subset)
-        if not _is_verifier_authored(Path(e[0]).name, e[2] if e[3] else None, subset)
+        if not _is_verifier_authored(e[0], e[2] if e[3] else None, subset)
     ]
     if not entries:
         return ""
@@ -384,7 +402,7 @@ def body_chars(trial_dir: Path | str, subset: str) -> int:
     return sum(
         len(body.strip())
         for name, _size, body, scanned in _entries(trial, subset)
-        if not _is_verifier_authored(Path(name).name, body if scanned else None, subset)
+        if not _is_verifier_authored(name, body if scanned else None, subset)
     )
 
 
@@ -405,7 +423,7 @@ def raw_files(trial_dir: Path | str, subset: str) -> list[tuple[str, Path]]:
     withheld = {
         name
         for name, _s, body, scanned in _entries(trial, subset)
-        if _is_verifier_authored(Path(name).name, body if scanned else None, subset)
+        if _is_verifier_authored(name, body if scanned else None, subset)
     }
     out: list[tuple[str, Path]] = []
     for f in sorted(root.rglob("*")):
@@ -413,7 +431,7 @@ def raw_files(trial_dir: Path | str, subset: str) -> list[tuple[str, Path]]:
             continue
         _admit(trial, f, subset)
         rel = f.relative_to(root).as_posix()
-        if rel in withheld or _is_verifier_authored(Path(rel).name, None, subset):
+        if rel in withheld or _is_verifier_authored(rel, None, subset):
             continue
         out.append((rel, f))
     return out
@@ -445,15 +463,11 @@ def listing(trial_dir: Path | str, subset: str) -> list[str]:
         except (tarfile.TarError, OSError) as exc:
             raise RenderBackendError(f"web workspace tarball unreadable: {tb}: {exc}") from exc
     if subset == "sec":
-        root = trial / "artifacts" / "logs" / "artifacts"
-        if not root.is_dir():
-            return []
-        _admit(trial, root, subset)
-        return sorted(
-            f"{f.relative_to(root).as_posix()} ({f.stat().st_size:,} bytes)"
-            for f in root.rglob("*")
-            if f.is_file()
-        )
+        return [
+            f"{name} ({size:,} bytes)"
+            for name, size, body, scanned in _entries(trial, subset)
+            if not _is_verifier_authored(name, body if scanned else None, subset)
+        ]
     raise RenderInputError(f"wb_render has no listing for subset {subset!r}")
 
 
