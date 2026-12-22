@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     summaries = R.summarise(rows, fell_back=fell_back, usd=usd)
     print(R.render(summaries, title=title, bench=adapter.spec.name))
-    spend = sum(s.usd for s in summaries)
+    spend = round(sum(s.usd for s in summaries), 2)
     if spend:
         print(
             f"\n  improver (editors, composer, selection, reflection) spend across reported modes: "

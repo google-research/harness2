@@ -101,7 +101,7 @@ def summarise(
             chose_final=sum(1 for r in good if _kind(r) == "final"),
             chose_candidate=sum(1 for r in good if _kind(r) == "candidate"),
             fell_back=(fell_back or {}).get((mode, k), 0),
-            usd=round((usd or {}).get((mode, k), 0.0), 2),
+            usd=(usd or {}).get((mode, k), 0.0),
             metrics=units,
         )
         if good:
