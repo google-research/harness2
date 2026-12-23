@@ -391,17 +391,21 @@ def workbuddy_prompts(subset: str, *, domain: str = "") -> BenchPrompts:
 
 
 def _unit_float(v) -> float | None:
+    if isinstance(v, bool):
+        return None
     try:
         n = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return n if 0.0 <= n <= 1.0 else None
 
 
 def _int_or_none(v) -> int | None:
+    if isinstance(v, bool) or (isinstance(v, float) and not v.is_integer()):
+        return None
     try:
         return int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -414,8 +418,8 @@ def score_from_payload(payload: dict) -> float | None:
             return sc
     passed = _int_or_none(payload.get("tests_passed"))
     total = _int_or_none(payload.get("tests_total"))
-    if passed is not None and total and total > 0:
-        return max(0.0, min(passed / total, 1.0))
+    if total is not None and total > 0 and passed is not None and 0 <= passed <= total:
+        return passed / total
     return None
 
 
