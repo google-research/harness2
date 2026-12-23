@@ -651,6 +651,11 @@ def run_batch(
 
 
 def spec_for(subset: str, substrate: str) -> BenchSpec:
+    if substrate == "pi":
+        raise ValueError(
+            "Pi substrate is not implemented for WorkBuddy-Bench in this release; use "
+            "JobBench (--bench jb --substrate pi) or the oc/cx substrates"
+        )
     s = SUBSETS[subset]
     channel = resolve_channel_model(None, None, effort="high")
     return BenchSpec(

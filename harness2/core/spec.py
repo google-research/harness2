@@ -30,7 +30,7 @@ from .tree import SurfaceSpec
 
 ModelId = str
 
-CHANNELS = ("claude_cli", "opencode")
+CHANNELS = ("claude_cli", "opencode", "pi")
 
 
 @dataclass(frozen=True)
@@ -77,6 +77,11 @@ def resolve_channel_model(
         raise ValueError(
             f"opencode channel needs a provider-prefixed model id "
             f"in HARNESS2_IMPROVER_MODEL or HARNESS2_SOLVER_MODEL, got {model!r}"
+        )
+    if kind == "pi" and "/" not in model:
+        raise ValueError(
+            f"pi channel needs a provider-prefixed model id (e.g. opencode-go/model) "
+            f"in HARNESS2_IMPROVER_MODEL or HARNESS2_PI_MODEL, got {model!r}"
         )
     if kind == "claude_cli" and "/" in model:
         raise ValueError(
@@ -126,7 +131,13 @@ class BenchPrompts:
                     )
 
 
-INSTALL_MODES = ("workspace_agents_md", "home_dir_jinja", "workspace_config", "codex_root")
+INSTALL_MODES = (
+    "workspace_agents_md",
+    "home_dir_jinja",
+    "workspace_config",
+    "codex_root",
+    "workspace_pi",
+)
 
 
 @dataclass(frozen=True)

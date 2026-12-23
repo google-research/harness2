@@ -190,7 +190,7 @@ def _inventory(surface: SurfaceSpec, tree: harness_tree.Tree) -> str:
     for rel in tree:
         if rel.startswith(skill_prefix) and rel.endswith("SKILL.md"):
             st["skills"] += 1
-        elif rel.startswith("sub_agents/"):
+        elif harness_tree.is_subagent(surface, rel):
             st["sub_agents"] += 1
         elif rel.startswith("scripts/"):
             st["scripts"] += 1

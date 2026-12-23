@@ -210,7 +210,11 @@ def _check_identity(adapter, args, namespace_dir: Path) -> None:
     """Prevent a resumed run or library from silently mixing models or task partitions."""
     identity = {
         "method_version": config.METHOD_VERSION,
-        "executor": config.SOLVER_MODEL_OC if args.substrate == "oc" else config.SOLVER_MODEL_CX,
+        "executor": {
+            "oc": config.SOLVER_MODEL_OC,
+            "cx": config.SOLVER_MODEL_CX,
+            "pi": config.SOLVER_MODEL_PI,
+        }.get(args.substrate, config.SOLVER_MODEL_CX),
         "improver": config.IMPROVER_MODEL,
         "judge": config.JUDGE_MODEL,
         "project": config.VERTEX_PROJECT,

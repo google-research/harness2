@@ -150,9 +150,13 @@ class Proposer:
                 if context_dir and Path(context_dir).is_dir():
                     shutil.copytree(context_dir, tmp / "context", dirs_exist_ok=True)
                 with _SEM if _SEM is not None else contextlib.nullcontext():
-                    text, cost, err = (
-                        self._claude_cli if self.spec.kind == "claude_cli" else self._opencode
-                    )(tmp, mission, system, wall)
+                    if self.spec.kind == "claude_cli":
+                        runner = self._claude_cli
+                    elif self.spec.kind == "pi":
+                        runner = self._pi
+                    else:
+                        runner = self._opencode
+                    text, cost, err = runner(tmp, mission, system, wall)
                 spent_usd += cost
                 if not text.strip():
                     last = err or "empty reply"
@@ -302,6 +306,59 @@ class Proposer:
             return text, cost, ""
         tail = _strip_oc_banner(p.stderr or "").strip()[-300:]
         return "", cost, f"rc={p.returncode}: {err or tail or 'empty reply'}"
+
+    def _pi(self, cwd: Path, mission: str, system: str, wall: int) -> tuple[str, float, str]:
+        """Run one improver session on the pi channel: `pi -p --mode json`.
+
+        The mission is piped on stdin (prepended to the prompt), the system text is a file
+        passed to `--append-system-prompt`, and every discovery channel is disabled so the
+        session sees only its context workspace.
+        """
+        cmd = [
+            config.PI_BIN,
+            "--mode",
+            "json",
+            "-p",
+            "--no-session",
+            "--no-mcp",
+            "--offline",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--model",
+            self.spec.model,
+        ]
+        if system:
+            system_file = cwd / "SYSTEM.md"
+            system_file.write_text(system, encoding="utf-8")
+            cmd += ["--append-system-prompt", str(system_file)]
+        if self.spec.effort:
+            cmd += ["--thinking", self.spec.effort]
+        cmd += [
+            "--",
+            "Do what the instructions above ask. Reply with the requested output as your "
+            "final message.",
+        ]
+        p = subprocess.run(
+            cmd,
+            input=mission,
+            cwd=cwd,
+            env=self.env(),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=wall,
+        )
+        cost = _pi_cost(p.stdout)
+        text, err = _pi_stdout(p.stdout)
+        if err:
+            return "", cost, err
+        if text.strip():
+            return text, cost, ""
+        tail = (p.stderr or "").strip()[-300:]
+        return "", cost, f"rc={p.returncode}: {tail or 'empty reply'}"
 
     def _harvest(self, tmp: Path, sub: str, label: str, cache_key: str = "") -> Path | None:
         """Copy `tmp/<sub>` somewhere durable before the session directory is removed."""
@@ -494,6 +551,86 @@ def _opencode_cost(stdout: str) -> float:
             c = part.get("cost")
             if isinstance(c, (int, float)):
                 total += float(c)
+    return round(total, 6)
+
+
+def _pi_stdout(stdout: str) -> tuple[str, str]:
+    """Fold a `pi --mode json` JSONL stream into (final assistant text, error text).
+
+    The last non-empty assistant `message_end` is the reply; a provider error stop or an
+    `error` event becomes the error text.
+    """
+    texts: list[str] = []
+    errors: list[str] = []
+    saw_json = False
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        saw_json = True
+        et = ev.get("type")
+        if et == "message_end":
+            msg = ev.get("message")
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            if msg.get("stopReason") == "error":
+                errors.append(str(msg.get("errorMessage") or "provider error"))
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content.strip():
+                    texts.append(content)
+            elif isinstance(content, list):
+                chunks = [
+                    b.get("text")
+                    for b in content
+                    if isinstance(b, dict)
+                    and b.get("type") == "text"
+                    and isinstance(b.get("text"), str)
+                ]
+                joined = "\n".join(t for t in chunks if t.strip())
+                if joined.strip():
+                    texts.append(joined)
+        elif et == "error":
+            e = ev.get("error")
+            if isinstance(e, dict):
+                msg = _obj(_obj(e, "data"), "message") or e.get("name")
+            else:
+                msg = e
+            if str(msg or "").strip():
+                errors.append(str(msg))
+    if not saw_json:
+        return (stdout or "").strip(), ""
+    return (texts[-1] if texts else ""), "; ".join(errors)[-300:]
+
+
+def _pi_cost(stdout: str) -> float:
+    """Sum `usage.cost.total` over assistant `message_end` events of a pi JSONL stream."""
+    total = 0.0
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict) or ev.get("type") != "message_end":
+            continue
+        msg = ev.get("message")
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            cost = usage.get("cost")
+            if isinstance(cost, dict) and isinstance(cost.get("total"), (int, float)):
+                total += float(cost["total"])
     return round(total, 6)
 
 

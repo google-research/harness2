@@ -44,8 +44,8 @@ harnesses, with gains of up to 11.5 points on WorkBuddy-Bench, 4.5 points on
 JobBench, and 11.8 percentage points on LAB's partial pass rate. Increasing the
 task-level recursion budget brings further gains.
 
-The release supports **parallel and sequential recursion**, **OpenCode and
-Codex executors**, and **JobBench, LAB, and WorkBuddy-Bench**.
+The release supports **parallel and sequential recursion**, **OpenCode, Codex, and Pi
+executors** (Pi on JobBench in this release), and **JobBench, LAB, and WorkBuddy-Bench**.
 
 ## Video overview
 
