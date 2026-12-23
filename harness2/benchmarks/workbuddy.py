@@ -906,6 +906,7 @@ class WbAdapter:
                         },
                         d,
                         stubs=True,
+                        allow_subagents=self.spec.allow_subagents,
                     )
                 else:
                     HT.write_tree(
@@ -918,6 +919,7 @@ class WbAdapter:
                         },
                         d,
                         stubs=True,
+                        allow_subagents=self.spec.allow_subagents,
                     )
                 _BASE_DONE.add(d)
         return d

@@ -153,10 +153,19 @@ def is_tree(surface: SurfaceSpec, d: Path | str) -> bool:
     return d.is_dir() and any((d / a).is_file() for a in surface.always_on)
 
 
-def write_tree(surface: SurfaceSpec, tree: Tree, dest: Path | str, *, stubs: bool = True) -> Path:
+def write_tree(
+    surface: SurfaceSpec,
+    tree: Tree,
+    dest: Path | str,
+    *,
+    stubs: bool = True,
+    allow_subagents: bool = True,
+) -> Path:
     """Materialise an exact editable tree, with always-on files and optional stubs present.
 
     Files outside the editable surface are preserved; editable files already there are not.
+    When ``allow_subagents`` is False, ``sub_agents/`` stub files are omitted so proposers
+    are not prompted to author components that validation will reject.
     """
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -164,7 +173,7 @@ def write_tree(surface: SurfaceSpec, tree: Tree, dest: Path | str, *, stubs: boo
     for p in sorted(dest.rglob("*"), reverse=True):
         if not p.is_file():
             continue
-        rel = str(p.relative_to(dest))
+        rel = p.relative_to(dest).as_posix()
         if is_allowed(surface, rel) or rel in stub_set:
             p.unlink()
     for a in surface.always_on:
@@ -178,6 +187,8 @@ def write_tree(surface: SurfaceSpec, tree: Tree, dest: Path | str, *, stubs: boo
         p.write_text(content, encoding="utf-8")
     if stubs:
         for rel, body in surface.stubs:
+            if not allow_subagents and normalize_rel(rel).startswith("sub_agents/"):
+                continue
             p = dest / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             if not p.exists():

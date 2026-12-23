@@ -856,9 +856,15 @@ class LabAdapter:
                             "tool_descriptions/tool_guidance.md": "",
                         },
                         d,
+                        allow_subagents=self.spec.allow_subagents,
                     )
                 else:
-                    HT.write_tree(CODEX_SURFACE, {"AGENTS.md": CODEX_BASE_BODY}, d)
+                    HT.write_tree(
+                        CODEX_SURFACE,
+                        {"AGENTS.md": CODEX_BASE_BODY},
+                        d,
+                        allow_subagents=self.spec.allow_subagents,
+                    )
                 _BASE_DONE.add(d)
         return d
 
