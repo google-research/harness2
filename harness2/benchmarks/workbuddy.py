@@ -679,6 +679,7 @@ class WbAdapter:
             raise ValueError(f"unknown subset {subset!r}; one of {sorted(SUBSETS)}")
         if substrate not in SUBSTRATES:
             raise ValueError(f"unknown substrate {substrate!r}; one of {SUBSTRATES}")
+        self._domains: dict[str, str] | None = None
         self.subset = subset
         self.subset_info = SUBSETS[subset]
         self.spec = spec_for(subset, substrate)
@@ -688,16 +689,24 @@ class WbAdapter:
             else CodexSubstrate(launcher=self._launch)
         )
 
+    def _task_domains(self) -> dict[str, str]:
+        if self._domains is None:
+            self._domains = discover("wb", self.subset)
+        return self._domains
+
     def tasks(self, split: str = "all") -> list[str]:
-        return select(
-            discover("wb", self.subset), split, self.split_file, benchmark=f"wb-{self.subset}"
-        )
+        # Refresh at the stream boundary. Domain lookups and prompt construction
+        # must agree with this split even if metadata changes during execution.
+        domains = discover("wb", self.subset)
+        ids = select(domains, split, self.split_file, benchmark=f"wb-{self.subset}")
+        self._domains = domains
+        return ids
 
     def domain_of(self, task_id: str) -> str:
-        return discover("wb", self.subset)[task_id]
+        return self._task_domains()[task_id]
 
     def reference_domain_order(self) -> list[str]:
-        return sorted(set(discover("wb", self.subset).values()))
+        return sorted(set(self._task_domains().values()))
 
     def prompts_for(self, task_id: str) -> BenchPrompts:
         return workbuddy_prompts(self.subset, domain=self.domain_of(task_id))
