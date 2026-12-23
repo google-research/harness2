@@ -58,25 +58,39 @@ class SurfaceSpec:
     reject_empty_always_on: bool = False
 
     stubs: tuple[tuple[str, str], ...] = ()
+    # c5 subagent path template; `{name}` is the subagent directory / file stem.
+    subagent_path: str = "sub_agents/{name}/AGENT.md"
+    # When true, the subagent frontmatter must declare `name: <stem>` matching its path.
+    subagent_requires_name: bool = False
+
+
+def subagent_rel(surface: SurfaceSpec, name: str) -> str:
+    """The editable path of one subagent on this surface."""
+    return surface.subagent_path.format(name=name)
+
+
+def _subagent_rx(surface: SurfaceSpec) -> re.Pattern:
+    before, _, after = surface.subagent_path.partition("{name}")
+    return re.compile(re.escape(before) + f"({_NAME})" + re.escape(after))
 
 
 @lru_cache(maxsize=8)
-def _res(surface_name: str, skill_dir: str, plugin_dir: str | None) -> dict[str, re.Pattern]:
-    sd = re.escape(skill_dir)
+def _res(surface: SurfaceSpec) -> dict[str, re.Pattern]:
+    sd = re.escape(surface.skill_dir)
     out = {
         "skill": re.compile(rf"{sd}/({_NAME})/SKILL\.md"),
         "skill_script": re.compile(rf"{sd}/{_NAME}/scripts/[A-Za-z0-9_.\-]+"),
-        "subagent": re.compile(rf"sub_agents/({_NAME})/AGENT\.md"),
+        "subagent": _subagent_rx(surface),
         "script": re.compile(r"scripts/[a-z0-9_][a-z0-9_]*\.py"),
         "script_ref": re.compile(rf"(?:python3?\s+)((?:{sd}/[\w\-]+/)?scripts/[\w.\-]+\.py)"),
     }
-    if plugin_dir is not None:
-        out["plugin"] = re.compile(rf"{re.escape(plugin_dir)}/({_NAME})\.ts")
+    if surface.plugin_dir is not None:
+        out["plugin"] = re.compile(rf"{re.escape(surface.plugin_dir)}/({_NAME})\.ts")
     return out
 
 
 def _rx(surface: SurfaceSpec) -> dict[str, re.Pattern]:
-    return _res(surface.name, surface.skill_dir, surface.plugin_dir)
+    return _res(surface)
 
 
 def normalize_rel(rel: str) -> str:
@@ -118,6 +132,15 @@ def skill_names(surface: SurfaceSpec, tree: Tree) -> list[str]:
 def subagent_names(surface: SurfaceSpec, tree: Tree) -> list[str]:
     rx = _rx(surface)["subagent"]
     return sorted({m.group(1) for rel in tree if (m := rx.fullmatch(rel))})
+
+
+def is_subagent(surface: SurfaceSpec, rel: str) -> bool:
+    """Whether `rel` names a subagent path on this surface (a predicate, never raises)."""
+    try:
+        rel = normalize_rel(rel)
+    except ValueError:
+        return False
+    return bool(_rx(surface)["subagent"].fullmatch(rel))
 
 
 def _stub_paths(surface: SurfaceSpec) -> frozenset[str]:
@@ -306,11 +329,19 @@ def _check_subagents(
     if subs and not allow_subagents:
         errs.append(f"sub_agents are not available on this deployment: {subs}")
     for name in subs:
-        fm = tree[f"sub_agents/{name}/AGENT.md"][:600]
+        rel = subagent_rel(surface, name)
+        fm = tree[rel][:600]
         if surface.subagent_requires_mode and not re.search(r"^mode:\s*subagent\s*$", fm, re.M):
-            errs.append(f"sub_agents/{name}/AGENT.md needs frontmatter `mode: subagent`")
+            errs.append(f"{rel} needs frontmatter `mode: subagent`")
+        if surface.subagent_requires_name:
+            m_name = re.search(r"^name:\s*(\S+)\s*$", fm, re.M)
+            if not (m_name and m_name.group(1) == name):
+                errs.append(
+                    f"{rel} needs frontmatter `name: {name}` matching its file name "
+                    f"(a missing or mismatched `name:` is dropped SILENTLY at load)"
+                )
         if not re.search(r"^description:\s*\S", fm, re.M):
-            errs.append(f"sub_agents/{name}/AGENT.md needs a `description:`")
+            errs.append(f"{rel} needs a `description:`")
     return subs
 
 

@@ -41,6 +41,7 @@ from ..install import codex_config_error
 from ..substrate.base import Install, RunRequest
 from ..substrate.codex import CodexSubstrate
 from ..substrate.opencode import OUTPUT_TOKEN_MAX, OpencodeSubstrate
+from ..substrate.pi import PiSubstrate
 from .tasks import discover, select
 
 _RUNNER_DIR = config.THIRD_PARTY / "jb_runner"
@@ -48,8 +49,10 @@ _STORE_SEED_LOCK = threading.Lock()
 
 OC_RUNNER = Path(__file__).resolve().parent / "jb_opencode_runner.py"
 CX_RUNNER = _RUNNER_DIR / "run_benchmark_codex_cli_adapt.sh"
+PI_RUNNER = Path(__file__).resolve().parent / "jb_pi_runner.py"
 OC_BASE_HARNESS = _RUNNER_DIR / "harness_baseline_oc"
 CX_BASE_HARNESS = _RUNNER_DIR / "codex_base_harness"
+PI_BASE_HARNESS = _RUNNER_DIR / "pi_base_harness"
 
 
 def run_detached(cmd: list[str], *, timeout: int, **kw) -> None:
@@ -494,9 +497,9 @@ def render_opencode_tree(staged: Path, render_dir: Path, ctx: dict) -> None:
             shutil.copy(p, rd / ".opencode" / "plugin" / p.name)
 
 
-_INSTALL_MODE = {"oc": "workspace_agents_md", "cx": "codex_root"}
+_INSTALL_MODE = {"oc": "workspace_agents_md", "cx": "codex_root", "pi": "workspace_pi"}
 
-_DEFAULT_TIMEOUT = {"oc": 2400, "cx": 3600}
+_DEFAULT_TIMEOUT = {"oc": 2400, "cx": 3600, "pi": 3600}
 
 
 def _channels() -> dict:
@@ -507,7 +510,7 @@ def _channels() -> dict:
 
 def make_spec(substrate: str) -> BenchSpec:
     if substrate not in _INSTALL_MODE:
-        raise ValueError(f"JobBench substrate must be 'oc' or 'cx', got {substrate!r}")
+        raise ValueError(f"JobBench substrate must be 'oc', 'cx' or 'pi', got {substrate!r}")
     return BenchSpec(
         name="jb",
         runs_root=config.RUNS / "jb",
@@ -516,7 +519,7 @@ def make_spec(substrate: str) -> BenchSpec:
         channels=_channels(),
         domain_word="profession",
         leak_globs=("RUBRICS.json", "eval_result/**", "expected/**", "reference/**"),
-        allow_subagents=(substrate == "oc"),
+        allow_subagents=(substrate in ("oc", "pi")),
         obs_trunc=config.JB_OBS_TRUNC,
         proposer_deliverables="contents",
     )
@@ -637,12 +640,13 @@ class JobBenchAdapter:
     ):
         self.split_file = split_file
         self.spec = make_spec(substrate)
-        launcher = self._launch_opencode if substrate == "oc" else self._launch_codex
-        self.substrate = (
-            OpencodeSubstrate(launcher=launcher)
-            if substrate == "oc"
-            else CodexSubstrate(launcher=launcher)
-        )
+        if substrate == "oc":
+            launcher, made = self._launch_opencode, OpencodeSubstrate(launcher=self._launch_opencode)
+        elif substrate == "cx":
+            launcher, made = self._launch_codex, CodexSubstrate(launcher=self._launch_codex)
+        else:
+            launcher, made = self._launch_pi, PiSubstrate(launcher=self._launch_pi)
+        self.substrate = made
         self.timeout = int(timeout or _DEFAULT_TIMEOUT[substrate])
         self.store = Path(store_root) if store_root else config.RUNS / "jb" / "dataset"
 
@@ -837,6 +841,26 @@ class JobBenchAdapter:
         self._run_runner(CX_RUNNER, env, wall=t + 600, label=label)
         return [self._require_artifacts(task_id, label)]
 
+    def _launch_pi(self, req: RunRequest, install: Install) -> list[Path]:
+        task_id, label, t = self._launch_common(req)
+        self.substrate.preflight()
+        env = self.substrate.exec_env(os.environ, model=config.SOLVER_MODEL_PI)
+        env.update(
+            {
+                "HARNESS2_PI_BIN": config.PI_BIN,
+                "TASK_IDS": task_id,
+                "LABEL": label,
+                "HARNESS_RENDER_DIR": str(install.staging_dir),
+                "TASKS_BASE_DIR": str(self.store),
+                "BENCHMARK_MODELS": config.SOLVER_MODEL_PI,
+                "MAX_CONCURRENT_PER_MODEL": "1",
+                "TIMEOUT_PER_TASK": str(t),
+                "MAX_RETRIES": "2",
+            }
+        )
+        self._run_runner(PI_RUNNER, env, wall=t + 600, label=label)
+        return [self._require_artifacts(task_id, label)]
+
     def _run_runner(self, runner: Path, env: dict, *, wall: int, label: str) -> None:
         """Run the packaged launcher; timeouts leave the rollout incomplete."""
         if not runner.is_file():
@@ -957,7 +981,13 @@ class JobBenchAdapter:
         return str(self._extract(d)["flat"]) if d.is_dir() else ""
 
     def base_harness(self) -> Path:
-        base = OC_BASE_HARNESS if self.substrate.name == "oc" else CX_BASE_HARNESS
+        base = {
+            "oc": OC_BASE_HARNESS,
+            "cx": CX_BASE_HARNESS,
+            "pi": PI_BASE_HARNESS,
+        }.get(self.substrate.name)
+        if base is None:
+            raise ValueError(f"unknown substrate {self.substrate.name!r}")
         if not HT.is_tree(self.substrate.surface(), base):
             raise FileNotFoundError(
                 f"JobBench base harness missing or not a {self.substrate.surface().name} "
@@ -1179,6 +1209,8 @@ __all__ = [
     "render_opencode_tree",
     "OC_RUNNER",
     "CX_RUNNER",
+    "PI_RUNNER",
     "OC_BASE_HARNESS",
     "CX_BASE_HARNESS",
+    "PI_BASE_HARNESS",
 ]

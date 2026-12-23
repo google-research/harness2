@@ -494,6 +494,11 @@ def _require_runtime_scripts() -> frozenset[str]:
 
 def lab_spec(substrate_name: str) -> BenchSpec:
     """The LAB BenchSpec for one substrate cell. A value, not a code path."""
+    if substrate_name == "pi":
+        raise ValueError(
+            "Pi substrate is not implemented for LAB in this release; use JobBench "
+            "(--bench jb --substrate pi) or the oc/cx substrates"
+        )
     if substrate_name not in ("oc", "cx"):
         raise ValueError(f"substrate must be 'oc' or 'cx', got {substrate_name!r}")
     channel = resolve_channel_model(None, None, effort="high")

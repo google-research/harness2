@@ -1,7 +1,7 @@
 # Setup guide
 
 Start with the [quick start](../README.md#install). This guide covers benchmark
-dependencies, model credentials, and the optional Codex executor. For individual
+dependencies, model credentials, and the optional Codex and Pi executors. For individual
 benchmarks, see the [benchmark guides](BENCHMARKS.md).
 
 ## Requirements
@@ -145,6 +145,62 @@ endpoint and model in `dependencies/codex/home/config.toml`; rerun setup after
 changing either. `harness2-check` reports stale configuration until then.
 
 Codex runs with its sandbox disabled. Review the
+[executor network restrictions](EXPERIMENTS.md#web-access) before evaluation.
+
+## Pi executor
+
+The Pi executor runs the [`pi` coding agent](https://pi.dev) CLI as the solver substrate.
+In this release it is wired into **JobBench** (`--bench jb --substrate pi`); LAB and
+WorkBuddy reject it with an explanation. Pi also works as the improver channel
+(`HARNESS2_PROPOSER_CHANNEL=pi`).
+
+Install Pi (Node.js 20+):
+
+```bash
+npm install -g @earendil-works/pi-coding-agent
+pi --version
+```
+
+Leaves `.env` with a provider-prefixed model (same syntax as OpenCode) and optionally
+the Pi binary or improver channel:
+
+```bash
+HARNESS2_PI_MODEL=opencode-go/deepseek-v4.1-flash   # defaults to HARNESS2_SOLVER_MODEL
+HARNESS2_PI_BIN=pi                                  # path override
+HARNESS2_PROPOSER_CHANNEL=pi                        # optional: run improver sessions on pi
+```
+
+Setup, checks, refinement, judging, and reporting with the Pi executor:
+
+```bash
+harness2-setup jb --substrate pi
+harness2-check --bench jb --substrate pi
+harness2 --bench jb --substrate pi --k 1 --mode parallel \
+  --only-domains finance --max-tasks 1
+```
+
+`harness2-setup jb --substrate pi` skips the OpenCode and Codex installs; it still installs
+the JobBench checkout and judge environment. `pi` authenticates through its own agent
+directory (`~/.pi/agent/auth.json`) or provider environment variables.
+
+### Pi harness surface
+
+The editable harness is materialised at the root of each rollout workspace and passed to
+`pi` explicitly (`--no-context-files --no-skills --no-extensions`, then
+`--append-system-prompt AGENTS.md`, `--skill <dir>` per skill and `-e <file>` per
+extension), so no user-level Pi resources leak into a run:
+
+| path | component |
+|---|---|
+| `AGENTS.md` | c1–c4 always-on text (appended to Pi's system prompt) |
+| `.pi/skills/<name>/SKILL.md` | c6 skill (frontmatter `description:` required) |
+| `.pi/agents/<name>.md` | c5 subagent (`name:` and `description:` required) |
+| `scripts/<name>.py` | c7 deterministic helper |
+| `.pi/extensions/<name>.ts` | c8 Pi extension (lifecycle hooks / custom tools) |
+
+The base harness ships `.pi/extensions/subagent.ts`, a Pi extension that registers the
+`subagent` tool and runs `.pi/agents/<name>.md` in an isolated `pi` process (Pi has no
+built-in subagent tool). Pi runs with its permission prompts disabled; review the
 [executor network restrictions](EXPERIMENTS.md#web-access) before evaluation.
 
 ## Network access during setup

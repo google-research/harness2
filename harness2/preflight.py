@@ -22,14 +22,15 @@ import subprocess
 
 from . import config
 from .install import PATCHES, missing_runners
-from .substrate.opencode import OpencodeSubstrate
-
 
 def check(adapter, *, judge=False) -> list[str]:
     missing = missing_runners()
     if missing:
         return [missing]
     errors = []
+    substrate = getattr(adapter, "substrate", None)
+    substrate_name = getattr(substrate, "name", "")
+    is_pi = substrate_name == "pi"
 
     def probe(label, cmd, *, cwd=None, remedy="run harness2-setup for this benchmark"):
         try:
@@ -46,7 +47,7 @@ def check(adapter, *, judge=False) -> list[str]:
     for validate in (
         lambda: config.validate_models(judge=judge),
         adapter.tasks,
-        OpencodeSubstrate().preflight,
+        substrate.preflight if substrate is not None else (lambda: None),
         adapter.preflight,
     ):
         try:
@@ -57,7 +58,7 @@ def check(adapter, *, judge=False) -> list[str]:
     bench = adapter.spec.name.split("-", 1)[0]
     name = {"jb": "job-bench-eval", "lab": "harvey-labs", "wb": "workbuddy-bench"}[bench]
     repo = config.DEPENDENCIES / name
-    for dependency in (name, "opencode"):
+    for dependency in ((name,) if is_pi else (name, "opencode")):
         target = config.DEPENDENCIES / dependency
         if (target / ".git").exists():
             try:
@@ -73,7 +74,7 @@ def check(adapter, *, judge=False) -> list[str]:
             f"{dependency} patch",
             ["git", "-C", target, "apply", "--reverse", "--check", patch],
         )
-    if not (config.OPENCODE_DIR / "node_modules").is_dir():
+    if not is_pi and not (config.OPENCODE_DIR / "node_modules").is_dir():
         errors.append(f"OpenCode dependencies missing; run harness2-setup {bench}")
 
     if any(
