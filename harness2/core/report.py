@@ -21,6 +21,7 @@ counted as failures.
 from __future__ import annotations
 
 import statistics as st
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -68,12 +69,17 @@ class Summary:
 def _kind(r: Scored) -> str:
     """Classify the selected output; each sequential checkpoint is a composed final."""
     lbl = str(getattr(r, "label", "") or "")
-    if lbl.startswith("base"):
+    if r.chosen_is_base or lbl.startswith("base"):
         return "base"
     if r.mode == "agg":
         return "final" if lbl.startswith("agg") else "candidate"
     if r.mode == "seq":
-        return "final" if lbl in {f"c{index}" for index in range(1, r.k + 1)} else "candidate"
+        suffix = lbl.removeprefix("c")
+        if lbl.startswith("c") and suffix.isascii() and suffix.isdecimal():
+            limit = str(r.k)
+            if not suffix.startswith("0") and (len(suffix), suffix) <= (len(limit), limit):
+                return "final"
+        return "candidate"
     return "candidate"
 
 
@@ -84,11 +90,13 @@ def summarise(
     usd: dict[tuple[str, int], float] | None = None,
 ) -> list[Summary]:
     """One Summary per (mode, k). Ungraded rows are counted, then excluded."""
-    keys = sorted({(r.mode, r.k) for r in rows})
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row.mode, row.k].append(row)
     out: list[Summary] = []
-    for mode, k in keys:
-        group = [r for r in rows if r.mode == mode and r.k == k]
+    for (mode, k), group in sorted(groups.items()):
         good = [r for r in group if r.graded]
+        picks = Counter(_kind(r) for r in good)
         units = tuple(
             sorted({str(r.raw.get("metric") or "") for r in good if isinstance(r.raw, dict)} - {""})
         )
@@ -97,9 +105,9 @@ def summarise(
             k=k,
             n=len(good),
             n_ungraded=len(group) - len(good),
-            kept_base=sum(1 for r in good if r.chosen_is_base),
-            chose_final=sum(1 for r in good if _kind(r) == "final"),
-            chose_candidate=sum(1 for r in good if _kind(r) == "candidate"),
+            kept_base=picks["base"],
+            chose_final=picks["final"],
+            chose_candidate=picks["candidate"],
             fell_back=(fell_back or {}).get((mode, k), 0),
             usd=round((usd or {}).get((mode, k), 0.0), 2),
             metrics=units,
@@ -120,7 +128,7 @@ def render(summaries: Sequence[Summary], *, title: str = "", bench: str = "") ->
         lines.append(s.line(bench))
 
     at1 = {s.mode: s for s in summaries if s.k == 1 and s.score is not None}
-    if len(at1) == 2:
+    if "agg" in at1 and "seq" in at1:
         gap = abs(at1["agg"].score - at1["seq"].score)
         lines += [
             "",
