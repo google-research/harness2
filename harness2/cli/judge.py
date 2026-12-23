@@ -52,15 +52,35 @@ def _load_rows(path: Path) -> list[J.Scored]:
     if not path.is_file():
         return []
     try:
-        raw = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise ValueError(f"unreadable judged cache {path}: {exc}; move it aside to rebuild")
+    if not isinstance(raw, list):
+        raise ValueError(f"{path}: expected a list of judged rows")
     rows = []
-    for row in raw:
+    seen = set()
+    for index, row in enumerate(raw, start=1):
+        where = f"{path}: row {index}"
+        if not isinstance(row, dict):
+            raise ValueError(f"{where}: expected an object")
         row = {k: v for k, v in row.items() if k not in _DERIVED}
-        if "mode" not in row and "arm" in row:
-            row["mode"] = row.pop("arm")
-        rows.append(J.Scored(**row))
+        if "arm" in row:
+            arm = row.pop("arm")
+            if row.setdefault("mode", arm) != arm:
+                raise ValueError(f"{where}: conflicting mode and arm")
+        try:
+            scored = J.Scored(**row)
+        except TypeError as exc:
+            raise ValueError(f"{where}: {exc}") from exc
+        if not all(isinstance(s, str) and s.strip() for s in (scored.task_id, scored.mode)):
+            raise ValueError(f"{where}: expected a task ID and mode")
+        if type(scored.k) is not int or scored.k < 1:
+            raise ValueError(f"{where}: invalid scale")
+        key = (scored.task_id, scored.mode, scored.k)
+        if key in seen:
+            raise ValueError(f"{where}: duplicate judged key {key!r}")
+        seen.add(key)
+        rows.append(scored)
     return rows
 
 
@@ -192,10 +212,11 @@ def main(argv: list[str] | None = None) -> int:
             f"be running, or the wrong --k/--seed was given)"
         )
 
+    out_path = ns_dir / "judged.json"
+    _load_rows(out_path)  # Fail before paid work. Re-read below to include intervening updates.
     print(f"judging {len(sels)} selection(s) under {ns} ...", flush=True)
     rows = J.judge_selections(adapter, sels, parallel=_PARALLEL)
 
-    out_path = ns_dir / "judged.json"
     merged = _merge(_load_rows(out_path), rows)
     J.write(merged, out_path)
 
