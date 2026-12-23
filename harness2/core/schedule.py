@@ -143,7 +143,10 @@ def stream_order(
     """
     domains = sorted(tasks_by_domain)
     if seed is None:
-        missing = [d for d in domains if d not in set(reference_domain_order)]
+        reference = set(reference_domain_order)
+        if len(reference) != len(reference_domain_order):
+            raise ValueError("reference_domain_order contains duplicate domains")
+        missing = [d for d in domains if d not in reference]
         if missing:
             raise ValueError(
                 f"reference_domain_order does not cover domain(s) {missing}; the frozen "
@@ -812,7 +815,11 @@ def task_stream(
 ) -> dict[str, list[str]]:
     """Resolve the ordered task stream for execution, previews, and resume identity."""
     by_domain: dict[str, list[str]] = defaultdict(list)
+    seen: set[str] = set()
     for t in adapter.tasks(split):
+        if t in seen:
+            raise ValueError(f"duplicate task ID {t!r} in split {split!r}")
+        seen.add(t)
         by_domain[adapter.domain_of(t)].append(t)
     if only_domains:
         keep = set(only_domains)
@@ -823,8 +830,8 @@ def task_stream(
                 f"{split!r} has {sorted(by_domain)}"
             )
         by_domain = {d: v for d, v in by_domain.items() if d in keep}
-    if only_tasks:
-        wanted = set(only_tasks)
+    wanted = set(only_tasks)
+    if wanted:
         missing_t = sorted(wanted - {t for v in by_domain.values() for t in v})
         if missing_t:
             raise ValueError(
@@ -837,7 +844,7 @@ def task_stream(
     stream = stream_order(by_domain, seed, _reference_domain_order(adapter, by_domain))
     ordered_tasks: dict[str, list[str]] = defaultdict(list)
     for d, t in stream:
-        if only_tasks and t not in set(only_tasks):
+        if wanted and t not in wanted:
             continue
         if max_tasks is not None and len(ordered_tasks[d]) >= int(max_tasks):
             continue
