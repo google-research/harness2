@@ -313,7 +313,7 @@ open(sys.argv[1]+"/revision.json", "w").write(json.dumps({"revision": revision})
         staged = Path(tmp) / "dataset"
         if not list(staged.glob("*/*/task_folder/TASK_INSTRUCTIONS.txt")):
             raise RuntimeError("JobBench download did not contain task instructions")
+        shutil.copy2(Path(tmp) / "revision.json", staged / ".harness2-download.json")
         if dest.exists():
             dest.rmdir()
         staged.rename(dest)
-        shutil.copy2(Path(tmp) / "revision.json", dest / ".harness2-download.json")
