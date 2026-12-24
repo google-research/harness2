@@ -189,6 +189,45 @@ class LibrarySafetyTests(unittest.TestCase):
                 "v1",
             )
 
+    def test_symlinked_harnesses_dir_and_index_and_rebuild_symlinks_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "task-escape").mkdir()
+            (outside / "task-escape" / "EXPERIENCE.md").write_text(
+                "- **cue**: leaked\n", encoding="utf-8"
+            )
+            outside_target = outside / "index-target.md"
+            outside_target.write_text("do-not-overwrite", encoding="utf-8")
+
+            lib = self._make_lib(tmp)
+            lib.dir.mkdir(parents=True)
+            (lib.dir / "harnesses").symlink_to(outside)
+
+            with self.assertRaises(ValueError):
+                lib.entry_dir("task-escape")
+            with self.assertRaises(ValueError):
+                lib.entries()
+            with self.assertRaises(ValueError):
+                lib.forget(["task-escape"])
+            with self.assertRaises(ValueError):
+                lib.add("task-escape", {"AGENTS.md": "x"}, why="x", experience=EXPERIENCE)
+            with self.assertRaises(ValueError):
+                lib.rebuild_index()
+            self.assertTrue((outside / "task-escape" / "EXPERIENCE.md").is_file())
+
+            (lib.dir / "harnesses").unlink()
+            (lib.dir / "harnesses").mkdir()
+            (lib.dir / "harnesses" / "linked-entry").symlink_to(outside / "task-escape")
+            with self.assertRaises(ValueError):
+                lib.rebuild_index()
+
+            (lib.dir / "harnesses" / "linked-entry").unlink()
+            lib.index.symlink_to(outside_target)
+            with self.assertRaises(ValueError):
+                lib.rebuild_index()
+            self.assertEqual(outside_target.read_text(encoding="utf-8"), "do-not-overwrite")
+
 
 if __name__ == "__main__":
     unittest.main()

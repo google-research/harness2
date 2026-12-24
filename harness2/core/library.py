@@ -131,8 +131,18 @@ class Library:
     def index(self) -> Path:
         return self.dir / "INDEX.md"
 
+    def _harnesses_dir(self) -> Path:
+        domain_dir = self.dir
+        raw = domain_dir / "harnesses"
+        if raw.is_symlink():
+            raise ValueError(f"harnesses directory must not be a symlink: {self.domain!r}")
+        candidate = raw.resolve()
+        if candidate.parent != domain_dir:
+            raise ValueError(f"harnesses directory escapes library root: {self.domain!r}")
+        return candidate
+
     def entry_dir(self, task_id: str) -> Path:
-        harnesses = (self.dir / "harnesses").resolve()
+        harnesses = self._harnesses_dir()
         raw = harnesses / _safe_slug(task_id)
         if raw.is_symlink():
             raise ValueError(f"task_id must not be a symlink: {task_id!r}")
@@ -149,7 +159,7 @@ class Library:
         return self.dir if self.exists() and any(self.dir.rglob("EXPERIENCE.md")) else None
 
     def entries(self) -> list[str]:
-        d = self.dir / "harnesses"
+        d = self._harnesses_dir()
         return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
 
     def tree_of(self, task_id: str) -> harness_tree.Tree:
@@ -238,7 +248,7 @@ class Library:
         if not names:
             rows.append("_(empty — this is the first task in this domain)_")
         for name in names:
-            ed = self.dir / "harnesses" / name
+            ed = self.entry_dir(name)
             cue = _field(ed / "EXPERIENCE.md", "cue")
             tree = harness_tree.read_tree(self.surface, ed / "harness")
             rows += [
@@ -249,9 +259,12 @@ class Library:
             if cue:
                 rows.append(f"- cue:     {cue}")
             rows.append("")
+        index = self.index
+        if index.is_symlink():
+            raise ValueError(f"index must not be a symlink: {self.domain!r}")
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.index.write_text("\n".join(rows), encoding="utf-8")
-        return self.index
+        index.write_text("\n".join(rows), encoding="utf-8")
+        return index
 
 
 def _inventory(surface: SurfaceSpec, tree: harness_tree.Tree) -> str:
