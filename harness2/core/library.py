@@ -131,6 +131,12 @@ class Library:
     def index(self) -> Path:
         return self.dir / "INDEX.md"
 
+    def _safe_index(self) -> Path:
+        index = self.index
+        if index.is_symlink():
+            raise ValueError(f"index must not be a symlink: {self.domain!r}")
+        return index
+
     def _harnesses_dir(self) -> Path:
         domain_dir = self.dir
         raw = domain_dir / "harnesses"
@@ -167,6 +173,7 @@ class Library:
 
     def forget(self, task_ids: Sequence[str]) -> None:
         """Drop the entries for these tasks and rebuild INDEX.md; unknown tasks are ignored."""
+        self._safe_index()
         paths = [self.entry_dir(tid) for tid in task_ids]
         removed = False
         for d in paths:
@@ -197,6 +204,7 @@ class Library:
         """
         if not has_experience(experience):
             return None
+        self._safe_index()
         d = self.entry_dir(task_id)
         exp = experience or {}
         rendered = _render_experience(
@@ -259,9 +267,7 @@ class Library:
             if cue:
                 rows.append(f"- cue:     {cue}")
             rows.append("")
-        index = self.index
-        if index.is_symlink():
-            raise ValueError(f"index must not be a symlink: {self.domain!r}")
+        index = self._safe_index()
         self.dir.mkdir(parents=True, exist_ok=True)
         index.write_text("\n".join(rows), encoding="utf-8")
         return index

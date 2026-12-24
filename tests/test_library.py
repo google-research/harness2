@@ -228,6 +228,28 @@ class LibrarySafetyTests(unittest.TestCase):
                 lib.rebuild_index()
             self.assertEqual(outside_target.read_text(encoding="utf-8"), "do-not-overwrite")
 
+    def test_symlinked_index_prevents_add_and_forget_mutations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside_target = Path(tmp) / "outside-index.md"
+            outside_target.write_text("do-not-overwrite", encoding="utf-8")
+            lib = Library(root=Path(tmp) / "root", domain="accounting", surface=OPENCODE_SURFACE)
+            lib.add("task-1", {"AGENTS.md": "v1"}, why="v1", experience=EXPERIENCE)
+
+            lib.index.unlink()
+            lib.index.symlink_to(outside_target)
+
+            with self.assertRaises(ValueError):
+                lib.add("task-1", {"AGENTS.md": "v2"}, why="v2", experience=EXPERIENCE)
+            self.assertEqual(
+                (lib.entry_dir("task-1") / "harness" / "AGENTS.md").read_text(encoding="utf-8"),
+                "v1",
+            )
+
+            with self.assertRaises(ValueError):
+                lib.forget(["task-1"])
+            self.assertTrue((lib.entry_dir("task-1") / "harness" / "AGENTS.md").is_file())
+            self.assertEqual(outside_target.read_text(encoding="utf-8"), "do-not-overwrite")
+
 
 if __name__ == "__main__":
     unittest.main()
