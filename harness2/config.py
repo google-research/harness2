@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -101,6 +102,72 @@ SOLVER_MODEL_OC = env("HARNESS2_SOLVER_MODEL", "")
 SOLVER_MODEL_CX = env("HARNESS2_CODEX_MODEL", SOLVER_MODEL_OC.split("/", 1)[-1])
 IMPROVER_MODEL = env("HARNESS2_IMPROVER_MODEL", SOLVER_MODEL_OC)
 JUDGE_MODEL = env("HARNESS2_JUDGE_MODEL", "")
+SOLVER_BASE_URL = env("HARNESS2_SOLVER_BASE_URL", "")
+JUDGE_BASE_URL = env("HARNESS2_JUDGE_BASE_URL", "")
+JUDGE_API_KEY = env("HARNESS2_JUDGE_API_KEY", "")
+SOLVER_API_KEY = env(
+    "HARNESS2_SOLVER_API_KEY",
+    env("OPENCODE_API_KEY", env("OPENAI_API_KEY", "")),
+)
+
+
+def _detect_host_ip() -> str:
+    """Best-effort LAN address the Docker host is reachable at from containers.
+
+    Rootless Docker's ``host-gateway`` resolves to the rootless bridge, which is not
+    the host network namespace, so WorkBuddy's bench proxy needs the real host
+    address. The UDP connect picks the source address of the default route without
+    sending any packet.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("10.255.255.255", 1))
+            return sock.getsockname()[0]
+    except OSError:
+        return ""
+
+
+WB_HOST_IP = env("HARNESS2_WB_HOST_IP", "")
+
+
+def wb_host_ip() -> str:
+    """Resolve the host address passed to WorkBuddy task containers.
+
+    Literal IPv4 addresses are returned as-is; ``auto`` probes the
+    default-route address, which rootless Docker needs because its
+    ``host-gateway`` is the rootless bridge rather than the host. An empty
+    value preserves Docker's ``host-gateway`` alias, matching the upstream default.
+    """
+    raw = (WB_HOST_IP or "").strip()
+    if not raw:
+        return ""
+    if raw.lower() == "auto":
+        return _detect_host_ip()
+    return raw
+
+
+def wb_uses_vertex_routes() -> bool:
+    """True when WorkBuddy should use its upstream Vertex Gemini routes.
+
+    Setting HARNESS2_SOLVER_BASE_URL, or using any non-Vertex model pair, selects
+    the OpenAI-compatible routes instead. Leaving everything unset keeps the
+    original google-vertex/gemini + ADC path. HARNESS2_JUDGE_BASE_URL alone stays
+    compatible with its existing JobBench use when the WorkBuddy models are the
+    Vertex Gemini pair.
+    """
+    return (
+        not SOLVER_BASE_URL
+        and SOLVER_MODEL_OC.startswith("google-vertex/gemini")
+        and JUDGE_MODEL.startswith("gemini")
+    )
+
+
+def wb_solver_model_name() -> str:
+    """Backend model id WorkBuddy sends for the solver (Vertex drops the prefix)."""
+    if wb_uses_vertex_routes():
+        return SOLVER_MODEL_OC.removeprefix("google-vertex/")
+    return SOLVER_MODEL_OC.split("/", 1)[-1]
+
 
 DEPENDENCY_PINS = {
     "job-bench-eval": "fa03a17f9ff662f136798a274e10011c3aa00fd0",
@@ -138,7 +205,7 @@ LAB_DELIV_CAP = 60000
 JB_JUDGE_PYTHON = jb_repo() / ".venv" / "bin" / "python"
 JB_JUDGE_MODEL = (
     "google/" + JUDGE_MODEL
-    if JUDGE_MODEL.startswith("gemini") and not env("HARNESS2_JUDGE_BASE_URL")
+    if JUDGE_MODEL.startswith("gemini") and not JUDGE_BASE_URL
     else JUDGE_MODEL
 )
 _vertex_host = (
@@ -150,8 +217,8 @@ VERTEX_OPENAI_URL = (
     f"https://{_vertex_host}/v1/projects/{VERTEX_PROJECT}"
     f"/locations/{VERTEX_REGION}/endpoints/openapi"
 )
-JB_JUDGE_API_BASE = env("HARNESS2_JUDGE_BASE_URL", VERTEX_OPENAI_URL if VERTEX_PROJECT else "")
-JB_JUDGE_API_KEY = env("HARNESS2_JUDGE_API_KEY", "")
+JB_JUDGE_API_BASE = JUDGE_BASE_URL or (VERTEX_OPENAI_URL if VERTEX_PROJECT else "")
+JB_JUDGE_API_KEY = JUDGE_API_KEY
 JB_JUDGE_REASONING_EFFORT = "low"
 JB_REPORTING_JUDGE_DETAILS = ""
 JB_OBS_TRUNC = 50000
@@ -168,8 +235,12 @@ WB_WEB_JUDGE = "harness2/judge"
 WB_RENDER_PY = sys.executable
 WB_OC_HARNESS_VER = "1.14.18"
 WB_CX_HARNESS_VER = CODEX_VERSION
-WB_MAX_JOBS = {"oc": 1, "cx": 1}
-WB_MAX_TRIALS = {"oc": 2, "cx": 2}
+# WorkBuddy concurrency caps; defaults preserve the upstream one-job, two-trial
+# limits, while deployments can raise them for multi-domain sweeps.
+_WB_MAX_JOBS = max(1, env_int("HARNESS2_WB_MAX_JOBS", 1))
+_WB_MAX_TRIALS = max(1, env_int("HARNESS2_WB_MAX_TRIALS", 2))
+WB_MAX_JOBS = {"oc": _WB_MAX_JOBS, "cx": _WB_MAX_JOBS}
+WB_MAX_TRIALS = {"oc": _WB_MAX_TRIALS, "cx": _WB_MAX_TRIALS}
 WB_MODEL_CONNECTION = "local_proxy"
 
 DEFAULT_PROPOSER_CHANNEL = "opencode"
@@ -193,6 +264,7 @@ def validate_models(*, judge: bool = False) -> None:
 SCRUB_ENV = frozenset(
     {
         "HARNESS2_JUDGE_API_KEY",
+        "HARNESS2_SOLVER_API_KEY",
         "HARNESS2_BRIDGE_KEY",
         "HARNESS2_CODEX_API_KEY",
         "ANTHROPIC_API_KEY",

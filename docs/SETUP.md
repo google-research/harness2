@@ -49,14 +49,25 @@ bridge, still receive the full environment.
 |---|---|
 | `HARNESS2_SOLVER_MODEL` | Executor model in OpenCode's `provider/model` format |
 | `HARNESS2_IMPROVER_MODEL` | Improver model in the same format; defaults to the executor |
-| `HARNESS2_JUDGE_MODEL` | Bare judge model ID; the adapter supplies the Vertex prefix |
+| `HARNESS2_JUDGE_MODEL` | Bare judge model ID; Vertex routes add the `google/` prefix |
 | `HARNESS2_RUNS_DIR` | Output root; defaults to `runs/` |
+| `HARNESS2_SOLVER_BASE_URL` | Optional OpenAI-compatible solver endpoint for WorkBuddy |
+| `HARNESS2_SOLVER_API_KEY` | Optional solver key; falls back to `OPENCODE_API_KEY`, then `OPENAI_API_KEY` |
+| `HARNESS2_JUDGE_BASE_URL` / `HARNESS2_JUDGE_API_KEY` | Optional judge endpoint/key; used by JobBench and WorkBuddy custom judge routes |
+| `HARNESS2_WB_MAX_JOBS` / `HARNESS2_WB_MAX_TRIALS` | WorkBuddy concurrency caps; defaults are 1 job and 2 trials per substrate |
+| `HARNESS2_WB_HOST_IP` | WorkBuddy host alias: literal IP or `auto`; empty keeps Docker's `host-gateway` |
+| `HARNESS2_WB_BLOCK_PUBLIC_FORGES` | Set to `1` to map GitHub/Hugging Face hosts to loopback in WorkBuddy task containers (off by default) |
 
 The provided configuration uses Vertex Gemini executors and judges, and supports
 either Vertex Claude or Gemini as the improver. LAB also supports the upstream
 judge's direct providers when their credentials are configured. For WorkBuddy,
-setup generates the Gemini solver and judge routes from these settings; rerun
-setup after changing either model.
+setup generates Vertex Gemini solver and judge routes when the pair is a
+`google-vertex/gemini...` executor and a bare `gemini...` judge. To use an
+OpenAI-compatible endpoint instead, set non-Vertex model IDs, set
+`HARNESS2_SOLVER_BASE_URL` and `HARNESS2_JUDGE_BASE_URL`, and provide
+`HARNESS2_SOLVER_API_KEY` (or `OPENCODE_API_KEY` / `OPENAI_API_KEY`) and
+`HARNESS2_JUDGE_API_KEY`. Setup writes env-var names, never keys, into the
+WorkBuddy model YAML; rerun setup after changing models or endpoints.
 
 ### Authentication alternatives
 
@@ -146,6 +157,8 @@ changing either. `harness2-check` reports stale configuration until then.
 
 Codex runs with its sandbox disabled. Review the
 [executor network restrictions](EXPERIMENTS.md#web-access) before evaluation.
+For WorkBuddy task containers, set `HARNESS2_WB_BLOCK_PUBLIC_FORGES=1` to add
+loopback `extra_hosts` mappings for GitHub and Hugging Face (off by default).
 
 ## Network access during setup
 

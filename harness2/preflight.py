@@ -76,9 +76,15 @@ def check(adapter, *, judge=False) -> list[str]:
     if not (config.OPENCODE_DIR / "node_modules").is_dir():
         errors.append(f"OpenCode dependencies missing; run harness2-setup {bench}")
 
-    if any(
+    vertex_models = any(
         m.startswith("google-vertex") for m in (config.SOLVER_MODEL_OC, config.IMPROVER_MODEL)
-    ) or (judge and (bench == "wb" or config.JUDGE_MODEL.startswith(("claude", "gemini")))):
+    )
+    wb_vertex = bench == "wb" and config.wb_uses_vertex_routes()
+    if (
+        vertex_models
+        or wb_vertex
+        or (judge and bench != "wb" and config.JUDGE_MODEL.startswith(("claude", "gemini")))
+    ):
         probe(
             "Google Application Default Credentials",
             ["gcloud", "auth", "application-default", "print-access-token"],
@@ -131,13 +137,37 @@ def check(adapter, *, judge=False) -> list[str]:
             ],
             cwd=repo,
         )
-        for role, expected in (
-            ("solver", config.SOLVER_MODEL_OC.removeprefix("google-vertex/")),
-            ("judge", config.JUDGE_MODEL),
-        ):
+        if config.wb_uses_vertex_routes():
+            expected_names = {
+                "solver": "google/" + config.wb_solver_model_name(),
+                "judge": "google/" + config.JUDGE_MODEL,
+            }
+        else:
+            expected_names = {
+                "solver": config.wb_solver_model_name(),
+                "judge": config.JUDGE_MODEL,
+            }
+            if not config.SOLVER_BASE_URL:
+                errors.append(
+                    "Set HARNESS2_SOLVER_BASE_URL for WorkBuddy's OpenAI-compatible solver route"
+                )
+            if not config.JUDGE_BASE_URL:
+                errors.append(
+                    "Set HARNESS2_JUDGE_BASE_URL for WorkBuddy's OpenAI-compatible judge route"
+                )
+            if not config.SOLVER_API_KEY:
+                errors.append(
+                    "Set HARNESS2_SOLVER_API_KEY (or OPENCODE_API_KEY / OPENAI_API_KEY) "
+                    "for WorkBuddy's OpenAI-compatible solver route"
+                )
+            if judge and not config.JUDGE_API_KEY:
+                errors.append(
+                    "Set HARNESS2_JUDGE_API_KEY for WorkBuddy's OpenAI-compatible judge route"
+                )
+        for role, expected in expected_names.items():
             path = repo / "configs/models/harness2" / f"{role}.yaml"
             try:
-                if json.loads(path.read_text())["model"]["name"] != "google/" + expected:
+                if json.loads(path.read_text())["model"]["name"] != expected:
                     errors.append(f"WorkBuddy {role} configuration is stale; rerun setup")
             except (OSError, ValueError, KeyError, TypeError):
                 errors.append(f"WorkBuddy {role} configuration missing; rerun setup")

@@ -100,14 +100,28 @@ takes one subset at a time.
 Setup installs the pinned Harbor-based runtime, applies the included adapter,
 mount, and credential/transport patches, copies the harness runners, creates
 solver and judge routes from `.env`, downloads the requested subset with the
-upstream fetch script, and builds the OpenCode harness image. The public Vertex
+upstream fetch script, and builds the OpenCode harness image. The default Vertex
 setup uses a `google-vertex/gemini...` executor and a bare `gemini...` judge ID;
 no model YAML or account-specific proxy configuration needs to be copied from
-another checkout. Setup refuses to run unless `HARNESS2_SOLVER_MODEL` is a
-`google-vertex/gemini...` ID and `HARNESS2_JUDGE_MODEL` a bare `gemini...` one,
-with `GOOGLE_CLOUD_PROJECT` set; `--dry-run` reports the requirement and still
-prints the rest of the plan. The benchmark's job-local proxy refreshes ADC tokens
+another checkout. For that route, setup refuses to run unless
+`HARNESS2_SOLVER_MODEL` is a `google-vertex/gemini...` ID and
+`HARNESS2_JUDGE_MODEL` a bare `gemini...` one, with `GOOGLE_CLOUD_PROJECT` set;
+`--dry-run` reports the requirement and still prints the rest of the plan. The benchmark's job-local proxy refreshes ADC tokens
 and preserves Gemini tool-call thought signatures.
+
+For an OpenAI-compatible endpoint, use non-Vertex model IDs and set
+`HARNESS2_SOLVER_BASE_URL` / `HARNESS2_JUDGE_BASE_URL`, with solver key
+`HARNESS2_SOLVER_API_KEY` (falling back to `OPENCODE_API_KEY`, then
+`OPENAI_API_KEY`) and `HARNESS2_JUDGE_API_KEY`. Preflight then validates the
+custom routes without probing Google ADC. Setup writes env-var names into the
+model YAML; secrets stay in the host environment. WorkBuddy concurrency defaults
+to one job and two trials per substrate; set `HARNESS2_WB_MAX_JOBS` /
+`HARNESS2_WB_MAX_TRIALS` to run domains concurrently. Each batch receives a free
+proxy port in the non-ephemeral 20000-29999 range. For rootless Docker, set
+`HARNESS2_WB_HOST_IP` to a reachable host IP or `auto`; empty keeps Docker's
+`host-gateway` alias. Set `HARNESS2_WB_BLOCK_PUBLIC_FORGES=1` to add loopback
+`extra_hosts` entries for GitHub/Hugging Face hosts in task containers (off by
+default).
 
 Setup patches the upstream fetch script to download with `curl` (then `wget`,
 then `hf`) and to require the dataset repository's `SHA256SUMS`: an archive that

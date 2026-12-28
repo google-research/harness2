@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -479,6 +480,76 @@ def _conc(substrate: str) -> int:
     return max(1, MAX_TRIALS[substrate] // MAX_JOBS[substrate])
 
 
+_PROXY_PORT_MIN = 20000
+_PROXY_PORT_MAX = 29999
+_PROXY_PORT_RANGE = _PROXY_PORT_MAX - _PROXY_PORT_MIN + 1
+_PROXY_PORT_LOCK = threading.Lock()
+_PROXY_PORT_NEXT = _PROXY_PORT_MIN
+
+
+def _proxy_port_available(port: int) -> bool:
+    """True when we can bind 0.0.0.0:port (the address the bench proxy uses)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("0.0.0.0", port))
+            return True
+        except OSError:
+            return False
+
+
+def _allocate_proxy_port() -> int:
+    """Give each job-private WorkBuddy proxy a distinct listen port.
+
+    run.sh defaults to 3456 and only bumps when the port is already bound, which
+    races when several domain lanes start together. Each batch gets a unique port
+    in the non-ephemeral 20000-29999 range that was free at allocation time; if an
+    external service grabs it in the meantime, run.sh still finds the next free port.
+    """
+    global _PROXY_PORT_NEXT
+    with _PROXY_PORT_LOCK:
+        for _ in range(_PROXY_PORT_RANGE):
+            port = _PROXY_PORT_NEXT
+            _PROXY_PORT_NEXT += 1
+            if _PROXY_PORT_NEXT > _PROXY_PORT_MAX:
+                _PROXY_PORT_NEXT = _PROXY_PORT_MIN
+            if _proxy_port_available(port):
+                return port
+        raise RuntimeError(
+            f"no free WorkBuddy proxy port in {_PROXY_PORT_MIN}-{_PROXY_PORT_MAX}"
+        )
+
+
+def _batch_env() -> dict[str, str]:
+    """Build the environment for one WorkBuddy batch's host-side runner.
+
+    Vertex routes keep upstream's ADC-only environment. OpenAI-compatible routes
+    pass their base URLs plus the resolved solver and judge keys under canonical
+    environment names for the host-side bench proxy. The agent container never
+    reads these keys: under local_proxy, oc_agent receives a per-trial proxy token.
+    """
+    custom = not config.wb_uses_vertex_routes() and bool(
+        config.SOLVER_BASE_URL and config.JUDGE_BASE_URL
+    )
+    keep = ("HARNESS2_JUDGE_API_KEY", "HARNESS2_SOLVER_API_KEY") if custom else ()
+    env = {
+        **config.scrub_env(keep=keep),
+        "NO_FORCE_BUILD": "1",
+        "HARNESS2_WB_VERTEX_URL": config.VERTEX_OPENAI_URL + "/chat/completions",
+        "PROXY_PORT": str(_allocate_proxy_port()),
+    }
+    if custom:
+        env["HARNESS2_SOLVER_BASE_URL"] = config.SOLVER_BASE_URL
+        env["HARNESS2_JUDGE_BASE_URL"] = config.JUDGE_BASE_URL
+        if config.SOLVER_API_KEY:
+            env["HARNESS2_SOLVER_API_KEY"] = config.SOLVER_API_KEY
+        if config.JUDGE_API_KEY:
+            env["HARNESS2_JUDGE_API_KEY"] = config.JUDGE_API_KEY
+    host_ip = config.wb_host_ip()
+    if host_ip:
+        env["HARNESS2_WB_HOST_IP"] = host_ip
+    return env
+
+
 def sweep_orphans(max_age_s: int = 86400) -> int:
     """Delete ephemeral job YAMLs left by a killed run; scoped to our own prefix."""
     jobs_dir = config.wb_repo() / "configs" / "jobs"
@@ -617,11 +688,7 @@ def run_batch(
         )
 
         timeout_s = timeout_s or int((len(todo) * k / _conc(substrate)) * 3600 * 1.2 + 900)
-        env = {
-            **config.scrub_env(),
-            "NO_FORCE_BUILD": "1",
-            "HARNESS2_WB_VERTEX_URL": config.VERTEX_OPENAI_URL + "/chat/completions",
-        }
+        env = _batch_env()
         try:
             with _slots[substrate]:
                 _log(f"{label}: {len(todo)} task(s) x k={k} [{substrate}]")
