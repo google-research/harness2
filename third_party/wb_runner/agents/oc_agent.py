@@ -26,6 +26,9 @@ _OUTPUT_FILENAME = "oc-output.txt"
 # Must not collide with a real OpenCode provider id, or the config merge would override
 # that provider's own npm + options instead of defining a new one.
 _PROVIDER_ID = "wbbench"
+# OpenCode validates limit.output whenever a model entry declares limit; use its
+# documented 32k default when the route does not set an explicit max_output_tokens.
+_DEFAULT_LIMIT_OUTPUT = 32_000
 
 
 class OcAgent(BaseInstalledAgent):
@@ -160,7 +163,10 @@ class OcAgent(BaseInstalledAgent):
 
         if self._conn_mode == "local_proxy":
             base_url = self._api_base_url(self._proxy_url)
-            api_key = self._get_env("OPENCODE_API_KEY") or "dummy-for-proxy"
+            # The real provider key stays on the host proxy. Never copy the host's
+            # OPENCODE_API_KEY into the container: the host process may inherit the
+            # operator's real key, and the bench proxy only accepts its own token.
+            api_key = "dummy-for-proxy"
             # ``{trial}::{route}``: the proxy splits on ``::``, logs the trial half for
             # per-trial attribution and matches the route half.
             if self._session_id:
@@ -185,6 +191,8 @@ class OcAgent(BaseInstalledAgent):
             model_entry["limit"] = {"context": self._context_window}
         if self._max_output_tokens is not None:
             model_entry.setdefault("limit", {})["output"] = int(self._max_output_tokens)
+        elif self._context_window is not None:
+            model_entry["limit"]["output"] = _DEFAULT_LIMIT_OUTPUT
 
         # Only the provider block is overlaid: the permission/tools maps are never
         # touched here, so nothing can reorder the permission keys (later key wins).

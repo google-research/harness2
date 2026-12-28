@@ -106,7 +106,9 @@ hosts for the executor to reduce access to benchmark data and grading criteria:
 Setup itself needs these hosts to download dependencies and data. Codex runs
 with its sandbox disabled, so apply restrictions at the network level, such as
 an egress firewall or DNS policy on the executor host, rather than relying on a
-tool setting. Report the restrictions used alongside results.
+tool setting. Report the restrictions used alongside results. For WorkBuddy task
+containers, `HARNESS2_WB_BLOCK_PUBLIC_FORGES=1` opts into loopback
+`extra_hosts` mappings for GitHub and Hugging Face (off by default).
 
 ## Results and resume
 

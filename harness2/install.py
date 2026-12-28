@@ -38,6 +38,7 @@ RUNNERS = (
     "jb_runner/run_benchmark_codex_cli_adapt.sh",
     "lab_runner/opencode/run_opencode.py",
     "wb_runner/agents/oc_agent.py",
+    "wb_runner/runner/prepare_tasks.py",
 )
 
 
@@ -136,6 +137,7 @@ def overlays(name: str, *, dry_run=False):
         pairs = [
             (assets / "wb_runner" / "agents", repo / "src" / "workbuddy_bench" / "agents"),
             (assets / "wb_runner" / "configs" / "harnesses", repo / "configs" / "harnesses"),
+            (assets / "wb_runner" / "runner", repo / "src" / "workbuddy_bench" / "runner"),
         ]
     for source, dest in pairs:
         print(f"Copy runner assets: {source} -> {dest}", flush=True)
@@ -149,44 +151,77 @@ def overlays(name: str, *, dry_run=False):
 
 
 def workbuddy_models(*, dry_run=False):
-    """Generate the two Vertex routes from the user's model IDs, never credentials."""
-    solver = config.SOLVER_MODEL_OC.removeprefix("google-vertex/")
-    judge = config.JUDGE_MODEL
+    """Generate the solver and judge model routes from the configured model IDs, never credentials.
+
+    The Vertex Gemini pair keeps the upstream routes. Any other provider/model pair is
+    treated as an OpenAI-compatible backend reached through the bench's host-side
+    proxy: routes reference env vars by name (URL and key), so no secret is written
+    into the YAML. The solver key is read from HARNESS2_SOLVER_API_KEY (falling back
+    to OPENCODE_API_KEY, then OPENAI_API_KEY by config); the judge key from
+    HARNESS2_JUDGE_API_KEY. Neither value is persisted here.
+    """
+    routes: dict[str, dict] = {}
     problem = ""
-    if not config.SOLVER_MODEL_OC.startswith("google-vertex/gemini") or not judge.startswith(
-        "gemini"
+    if config.wb_uses_vertex_routes():
+        if not config.VERTEX_PROJECT:
+            problem = "Set GOOGLE_CLOUD_PROJECT for WorkBuddy's Vertex routes"
+        else:
+            for role, model in (
+                ("solver", config.wb_solver_model_name()),
+                ("judge", config.JUDGE_MODEL),
+            ):
+                routes[role] = {
+                    "name": "google/" + model,
+                    "protocols": ["openai"],
+                    "backend_url_env": "HARNESS2_WB_VERTEX_URL",
+                    "backend_key_command": "gcloud auth application-default print-access-token",
+                    "backend_key_ttl": 1800,
+                    "thought_signature_passback": True,
+                    "params": {
+                        "max_output_tokens": 64000 if role == "solver" else 16384,
+                        "extra_body": {"reasoning_effort": "high" if role == "solver" else "low"},
+                    },
+                }
+    elif config.SOLVER_MODEL_OC.startswith("google-vertex/") and not (
+        config.SOLVER_BASE_URL or config.JUDGE_BASE_URL
     ):
         problem = (
-            "WorkBuddy setup requires a google-vertex/gemini... executor "
-            "and a gemini... judge; choose IDs available in your project"
+            "WorkBuddy Vertex routes require a google-vertex/gemini... executor "
+            "and a gemini... judge; choose a matching pair or set "
+            "HARNESS2_SOLVER_BASE_URL and HARNESS2_JUDGE_BASE_URL"
         )
-    elif not config.VERTEX_PROJECT:
-        problem = "Set GOOGLE_CLOUD_PROJECT for WorkBuddy's Vertex routes"
+    elif not config.SOLVER_MODEL_OC:
+        problem = "Set HARNESS2_SOLVER_MODEL for WorkBuddy's OpenAI-compatible solver route"
+    elif not config.SOLVER_BASE_URL:
+        problem = "Set HARNESS2_SOLVER_BASE_URL for WorkBuddy's OpenAI-compatible solver route"
+    elif not config.JUDGE_BASE_URL:
+        problem = "Set HARNESS2_JUDGE_BASE_URL for WorkBuddy's OpenAI-compatible judge route"
+    elif not config.JUDGE_MODEL:
+        problem = "Set HARNESS2_JUDGE_MODEL for WorkBuddy's OpenAI-compatible judge route"
+    else:
+        routes["solver"] = {
+            "name": config.wb_solver_model_name(),
+            "protocols": ["openai"],
+            "backend_url_env": "HARNESS2_SOLVER_BASE_URL",
+            "backend_key_env": "HARNESS2_SOLVER_API_KEY",
+        }
+        routes["judge"] = {
+            "name": config.JUDGE_MODEL,
+            "protocols": ["openai"],
+            "backend_url_env": "HARNESS2_JUDGE_BASE_URL",
+            "backend_key_env": "HARNESS2_JUDGE_API_KEY",
+        }
     if problem:
         if not dry_run:
             raise config.ConfigError(problem)
         print(f"Configure WorkBuddy solver and judge routes -- {problem}", flush=True)
         return
-    for role, model in (("solver", solver), ("judge", judge)):
-        payload = {
-            "model": {
-                "name": "google/" + model,
-                "protocols": ["openai"],
-                "backend_url_env": "HARNESS2_WB_VERTEX_URL",
-                "backend_key_command": "gcloud auth application-default print-access-token",
-                "backend_key_ttl": 1800,
-                "thought_signature_passback": True,
-                "params": {
-                    "max_output_tokens": 64000 if role == "solver" else 16384,
-                    "extra_body": {"reasoning_effort": "high" if role == "solver" else "low"},
-                },
-            }
-        }
+    for role, route in routes.items():
+        payload = {"model": route}
         path = config.wb_repo() / "configs" / "models" / "harness2" / f"{role}.yaml"
-        print(f"Configure WorkBuddy {role}: {model}", flush=True)
+        print(f"Configure WorkBuddy {role}: {route['name']}", flush=True)
         if not dry_run:
             path.parent.mkdir(parents=True, exist_ok=True)
-
             path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
