@@ -40,8 +40,8 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
     double-quoted values. A missing or unreadable file is not an error.
     """
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
         return
     for raw in text.splitlines():
         line = raw.strip()
