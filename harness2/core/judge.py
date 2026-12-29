@@ -21,6 +21,8 @@ excluded from the denominator.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -162,10 +164,24 @@ def judge_selections(
 def write(rows: Sequence[Scored], path: Path | str) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            [r.__dict__ | {"frac": r.frac, "graded": r.graded} for r in rows], indent=2, default=str
-        ),
-        encoding="utf-8",
+    payload = json.dumps(
+        [r.__dict__ | {"frac": r.frac, "graded": r.graded} for r in rows],
+        indent=2,
+        default=str,
     )
+    # Write to a same-directory temp file and rename over the target so a failure
+    # while writing (disk full, interruption) cannot truncate the previous cache.
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.exists():
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
