@@ -25,6 +25,7 @@ summary. Roots are scoped per run and mode, so each sweep starts every domain em
 
 from __future__ import annotations
 
+from enum import Enum
 import re
 import shutil
 from dataclasses import dataclass
@@ -36,15 +37,91 @@ from . import tree as harness_tree
 from .tree import SurfaceSpec
 
 
+class Provenance(str, Enum):
+    """Source status of a stored lesson or copied harness fact (issue #143 Ask 3).
+
+    - MEASURED: established by an execution in this task, cited to a run/trajectory.
+    - UPSTREAM: copied from an earlier library entry or supplied source, not yet re-verified here.
+    - UNVERIFIED: asserted without a citation; refused at the experience gate.
+    """
+
+    MEASURED = "MEASURED"
+    UPSTREAM = "UPSTREAM"
+    UNVERIFIED = "UNVERIFIED"
+
+
+_PROVENANCE_LINE_RE = re.compile(
+    r"(^[\t ]*(?:-\s+\*\*provenance\*\*:|provenance:)\s*)MEASURED(\b)",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def parse_provenance(raw: str | Provenance | None) -> Provenance | None:
+    """Normalize a provenance string or enum; raise ValueError on unknown values."""
+    if raw is None:
+        return None
+    if isinstance(raw, Provenance):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"invalid provenance value: {raw!r}")
+    token = raw.strip().upper()
+    try:
+        return Provenance(token)
+    except ValueError as exc:
+        raise ValueError(
+            f"unknown provenance {raw!r}; expected one of {[p.value for p in Provenance]}"
+        ) from exc
+
+
+def decay_provenance(experience: dict | None) -> dict:
+    """Return a copy of `experience` with MEASURED decayed to UPSTREAM for cross-task reuse."""
+    if not isinstance(experience, dict):
+        return {}
+    out = dict(experience)
+    raw = out.get("provenance")
+    if raw is None:
+        return out
+    prov = parse_provenance(raw)
+    if prov is Provenance.MEASURED:
+        out["provenance"] = Provenance.UPSTREAM.value
+    elif prov is not None:
+        out["provenance"] = prov.value
+    return out
+
+
+def decay_tree_provenance(tree: harness_tree.Tree) -> harness_tree.Tree:
+    """Decay inline `provenance: MEASURED` markers to `UPSTREAM` when copying a library tree."""
+    return {
+        rel: _PROVENANCE_LINE_RE.sub(r"\1UPSTREAM\2", content)
+        for rel, content in tree.items()
+    }
+
+
 def slug(task_id: str) -> str:
     return task_id.replace("/", "__")
 
 
-def has_experience(experience: dict | None) -> bool:
-    return isinstance(experience, dict) and all(
-        isinstance(experience.get(key), str) and experience[key].strip()
-        for key in ("cue", "lesson", "evidence")
-    )
+def has_experience(
+    experience: dict | None,
+    *,
+    require_provenance: bool = False,
+) -> bool:
+    if not (
+        isinstance(experience, dict)
+        and all(
+            isinstance(experience.get(key), str) and experience[key].strip()
+            for key in ("cue", "lesson", "evidence")
+        )
+    ):
+        return False
+    raw_prov = experience.get("provenance")
+    if raw_prov is None:
+        return not require_provenance
+    try:
+        prov = parse_provenance(raw_prov)
+    except ValueError:
+        return False
+    return prov in (Provenance.MEASURED, Provenance.UPSTREAM)
 
 
 def domain_dir(domain: str) -> str:
@@ -86,6 +163,11 @@ class Library:
 
     def tree_of(self, task_id: str) -> harness_tree.Tree:
         return harness_tree.read_tree(self.surface, self.entry_dir(task_id) / "harness")
+
+    def provenance_of(self, task_id: str) -> Provenance | None:
+        """Read the recorded Provenance enum for a stored task entry, or None if absent."""
+        raw = _field(self.entry_dir(task_id) / "EXPERIENCE.md", "provenance")
+        return parse_provenance(raw) if raw else None
 
     def forget(self, task_ids: Sequence[str]) -> None:
         """Drop the entries for these tasks and rebuild INDEX.md; unknown tasks are ignored."""
@@ -146,6 +228,9 @@ class Library:
                 for f in ("cue", "lesson", "evidence", "confidence")
                 if exp.get(f)
             ]
+            prov = parse_provenance(exp.get("provenance"))
+            if prov is not None:
+                lines.append(f"- **provenance**: {prov.value}")
             lines += [""]
         (d / "EXPERIENCE.md").write_text("\n".join(lines), encoding="utf-8")
         self.rebuild_index()
@@ -167,6 +252,7 @@ class Library:
         for name in names:
             ed = self.dir / "harnesses" / name
             cue = _field(ed / "EXPERIENCE.md", "cue")
+            prov = _field(ed / "EXPERIENCE.md", "provenance")
             tree = harness_tree.read_tree(self.surface, ed / "harness")
             rows += [
                 f"## `harnesses/{name}/`",
@@ -175,6 +261,8 @@ class Library:
             ]
             if cue:
                 rows.append(f"- cue:     {cue}")
+            if prov:
+                rows.append(f"- provenance: {prov}")
             rows.append("")
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index.write_text("\n".join(rows), encoding="utf-8")
